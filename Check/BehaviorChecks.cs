@@ -1,0 +1,227 @@
+using Stopwatch = System.Diagnostics.Stopwatch;
+using System.Numerics;
+using Yueyue;
+using static Yueyue.Activity;
+using static Yueyue.Expression;
+
+static partial class Checks
+{
+    public static void BehaviorAndStability()
+    {
+        FreeTime();
+        foreach (var reason in new[] { Reason.Resume, Reason.Relocated, Reason.PassedTarget, Reason.WorkspaceChanged })
+            InterruptWalk(reason);
+        Console.WriteLine("通过：自主步态与休息、窄桌面、原地续走及放弃失效目标");
+        Attention();
+        MoodAndTail();
+        Console.WriteLine("通过：掠过与停留、转身视线、短期记忆与尾尖摆幅");
+        Stability();
+    }
+
+    private static void FreeTime()
+    {
+        const int steps = 4 * 60 * Simulation.Hz;
+        int[] seeds = [1, 27, 164, 285];
+        var activities = new HashSet<Activity>();
+        var firstGoals = new HashSet<float>();
+        bool left = false, right = false, tired = false, rested = false, proud = false, drowsy = false;
+        foreach (int seed in seeds)
+        {
+            var wide = new Trial(seed);
+            Frame last = wide.State;
+            float? firstGoal = null;
+            wide.Steps(steps, f =>
+            {
+                activities.Add(f.Activity);
+                firstGoal ??= f.Plan.TargetX;
+                left |= f.Contact == Contact.Left;
+                right |= f.Contact == Contact.Right;
+                tired |= last.Activity == Walking && f.Fatigue > last.Fatigue;
+                rested |= last.Activity == Seated && f.Fatigue < last.Fatigue;
+                proud |= f.Pose.Expression == Proud;
+                drowsy |= f.Pose.Expression == Drowsy;
+                wide.Expect(f.Grounded && f.Contact != Contact.None, "自主活动不应离地");
+                if (last.Activity == Walking && f.Activity != Walking)
+                    wide.Expect(f.Plan.Reason == Reason.Arrived && f.Feet.X == last.Plan.TargetX
+                        && f.Velocity == default && f.Contact == Contact.Both, "未停稳便宣布到达");
+                else if (f.Activity != Walking)
+                    wide.Expect(f.Feet == last.Feet, "原地动作脚底漂移");
+                last = f;
+            });
+            if (firstGoal.HasValue) firstGoals.Add(firstGoal.Value);
+
+            var narrow = new Trial(seed, desk: new Workspace(-60, 0, 80, 320));
+            var start = narrow.State;
+            narrow.Steps(steps, f => narrow.Expect(f.Feet == start.Feet && f.Facing == start.Facing
+                && f.Activity is not (Turning or Walking), "不足一步的桌面反复转身或撞边"));
+        }
+        if (!activities.IsSupersetOf([Idle, Looking, Turning, Walking, SittingDown, Seated, StandingUp])
+            || firstGoals.Count < 2 || !(left && right && tired && rested && proud && drowsy))
+            throw new InvalidOperationException($"seed={string.Join(',', seeds)} t={steps / Simulation.Hz}s 自主覆盖不足：" +
+                $"动作={string.Join(',', activities)} 首目标={string.Join(',', firstGoals)} 左右脚={left}/{right} " +
+                $"疲劳/恢复={tired}/{rested} 得意/犯困={proud}/{drowsy}");
+    }
+
+    private static void InterruptWalk(Reason expected)
+    {
+        var t = new Trial();
+        t.Until(f => f.Activity == Walking && MathF.Abs(f.Plan.TargetX!.Value - f.Feet.X) is > 45 and < 69,
+            60 * Simulation.Hz, "没有找到即将走完的散步");
+        var goal = t.State.Plan;
+        var hand = t.Hand;
+        float distance = expected switch { Reason.Relocated => -200, Reason.PassedTarget => 82, _ => 0 };
+        var lifted = hand + new Vector2(distance * t.State.Facing, -50);
+        t.Send(Pointer.Down, hand);
+        t.Ramp(hand, lifted, 80);
+        t.Expect(t.State.Activity == Held && t.State.Plan == goal, "拎起时未暂停目标");
+        if (expected == Reason.WorkspaceChanged)
+            t.Sim.SetWorkspace(new Workspace(-60, 0, 100, 360));
+        t.Send(Pointer.Up, lifted);
+        t.Until(f => f.Grounded && f.Activity is Idle or Walking, 120, "放下后未站稳");
+        t.Expect(t.State.Plan.Reason == expected, $"中断后应为 {expected}");
+        if (expected == Reason.Resume)
+        {
+            t.Expect(t.State.Plan.TargetX == goal.TargetX, "续走更换了目标");
+            t.Until(f => f.Plan.Reason == Reason.Arrived, 240, "续走未到达");
+            t.Expect(t.State.Pose.Expression != Proud, "中断过的散步不应得意");
+        }
+        else t.Expect(t.State.Plan.TargetX is null, "未放弃原目标");
+    }
+
+    private static void Attention()
+    {
+        var t = new Trial();
+        var eye = t.State.Feet - new Vector2(0, 76);
+        t.Ramp(eye - new Vector2(150, 0), eye + new Vector2(150, 0), 10);
+        t.Send(Pointer.Leave);
+        t.Steps(35, f => t.Expect(!f.Pose.Attentive && f.Activity == Idle, "掠过不应打断活动"));
+
+        var point = eye + new Vector2(90, 0);
+        t.Send(Pointer.Move, point);
+        t.Until(f => f.Pose.Attentive, 60, "停留未引起注视");
+        t.Expect(t.State.Pose.Eyes.X > t.State.Pose.Head.X, "眼神应先于头部");
+        t.Until(f => !f.Pose.Attentive, 180, "注视未放松");
+        t.Steps(180, f => t.Expect(!f.Pose.Attentive, "停在原地的指针反复引起注视"));
+
+        // 先观察自发转身的时机，再用相同种子在转身前停住指针。
+        var probe = new Trial();
+        probe.Until(f => f.Activity == Turning, 120 * Simulation.Hz, "未出现转身");
+        var turn = new Trial();
+        turn.Steps((int)probe.State.Step - 30);
+        turn.Send(Pointer.Move, turn.State.Feet + new Vector2(100, -76));
+        turn.Until(f => f.Facing < 0, 90, "未朝左转身");
+        turn.Expect(turn.State.Pose.Attentive && turn.State.Pose.Eyes.X > 0 && turn.State.Pose.Head.X > 0,
+            "转身后应仍看向屏幕右侧的指针");
+        turn.Send(Pointer.Leave);
+        turn.Steps(8);
+        turn.Expect(turn.State.Pose.Attentive, "指针离开后视线应稍作停留");
+        turn.Until(f => !f.Pose.Attentive, 60, "指针离开后未放松");
+    }
+
+    private static void MoodAndTail()
+    {
+        static void Tap(Trial t)
+        {
+            t.Send(Pointer.Down, t.Hand);
+            t.Send(Pointer.Up, t.Hand);
+            t.Expect(t.State.Interactions.LastRelease == ReleaseKind.Tap, "应识别为轻点");
+        }
+
+        var calm = new Trial(seed: 1);
+        var tapped = new Trial(seed: 1);
+        var shaken = new Trial(seed: 1);
+        var hand = shaken.Hand;
+        var far = hand + new Vector2(100, 0);
+        shaken.Send(Pointer.Down, hand);
+        shaken.Ramp(hand, far, 3);
+        shaken.Ramp(far, hand, 3);
+        shaken.Expect(shaken.State.Pose.Expression == Surprised, "猛晃应先受惊");
+        shaken.Steps(30);
+        shaken.Send(Pointer.Up, hand);
+        calm.Steps((int)shaken.State.Step);
+        tapped.Steps((int)shaken.State.Step);
+        Tap(tapped);
+        Tap(shaken);
+        tapped.Expect(tapped.State.Pose.Expression == Happy, "平静时的这次轻点应开心");
+        shaken.Expect(shaken.State.Pose.Expression == Grumpy, "同一轻点不应抹去不满");
+
+        static float Swing(Trial t)
+        {
+            float min = float.MaxValue, max = float.MinValue;
+            t.Steps(60, f =>
+            {
+                float y = f.Pose.Tail.Heart.Y - f.Pose.Tail.Root.Y;
+                min = MathF.Min(min, y);
+                max = MathF.Max(max, y);
+            });
+            return max - min;
+        }
+        float normal = Swing(calm), happy = Swing(tapped);
+        tapped.Expect(normal > 0 && happy > normal, $"开心时尾尖摆幅应增大：平静={normal} 开心={happy}");
+        for (int i = 0; i < 14; i++)
+        {
+            Tap(tapped);
+            tapped.Steps(10);
+        }
+        tapped.Expect(tapped.State.Pose.Expression != Happy, "连续轻点无限延长开心");
+
+        float initial = shaken.State.Displeasure;
+        shaken.Until(f => f.Plan.Reason == Reason.Upset && f.Plan.Intent is Intent.Rest or Intent.Walk,
+            6 * Simulation.Hz, "不满未影响下一次选择");
+        shaken.Expect(shaken.State.Displeasure > 0 && shaken.State.Displeasure < initial, "不满应逐渐减弱");
+        shaken.Steps(15 * Simulation.Hz);
+        shaken.Expect(shaken.State.Displeasure == 0 && shaken.State.Pose.Expression != Grumpy, "未自然恢复");
+    }
+
+    private static void Stability()
+    {
+        var t = new Trial();
+        t.Until(f => f.Activity == Walking, 60 * Simulation.Hz, "缩放前没有走动");
+        var desk = new Workspace(-270, -250, 215, 315);
+        t.Sim.SetWorkspace(desk);
+        t.Expect(t.State.Plan.Reason == Reason.WorkspaceChanged && t.State.Plan.TargetX is null,
+            "工作区缩小后保留了不可达目标");
+
+        static bool Finite(Vector2 v) => float.IsFinite(v.X) && float.IsFinite(v.Y);
+        static bool Unit(float x) => x is >= 0 and <= 1;
+        void Inspect(Frame f)
+        {
+            var tail = f.Pose.Tail;
+            t.Expect(f.Feet.X >= desk.Left && f.Feet.X <= desk.Left + desk.Width &&
+                f.Feet.Y >= desk.Top + t.Sim.Size && f.Feet.Y <= desk.Floor &&
+                f.Grounded == (f.Feet.Y == desk.Floor), "越界或着地状态错误");
+            t.Expect(Finite(f.Velocity) && Finite(f.Pose.Eyes) && Finite(f.Pose.Head) &&
+                Finite(tail.Root) && Finite(tail.Bend) && Finite(tail.Curl) && Finite(tail.Heart) &&
+                Unit(f.Pose.Blink) && Unit(f.Fatigue) && Unit(f.Displeasure) && Unit(f.Progress) &&
+                (f.Plan.TargetX is not float x || x >= desk.Left && x <= desk.Left + desk.Width),
+                "姿态、目标或会话状态异常");
+        }
+        Inspect(t.State);
+        Action<Frame> check = Inspect;
+        t.Steps(Simulation.Hz, check);
+        desk = new Workspace(-615, -413, 730, 320);
+        t.Sim.SetWorkspace(desk);
+
+        // 预热后持续输入。统计本线程分配量，能发现逐帧、逐事件累积的列表，不保留帧。
+        const int seconds = 2 * 3600;
+        var watch = Stopwatch.StartNew();
+        long start = t.State.Step, bytes = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < seconds; i++)
+        {
+            if (i % 30 == 0)
+            {
+                t.Send(Pointer.Down, t.Hand);
+                t.Send(Pointer.Move, t.Hand - new Vector2(0, 45));
+                t.Send(Pointer.Cancel);
+            }
+            else t.Send(Pointer.Move, t.Hand + new Vector2(i % 180, 0));
+            t.Steps(Simulation.Hz, check);
+        }
+        bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+        watch.Stop();
+        long steps = t.State.Step - start;
+        t.Expect(steps == seconds * Simulation.Hz, "长时间步数错误");
+        t.Expect(bytes < 128 * 1024, $"长时间模拟疑似累积记录，分配 {bytes} 字节");
+        Console.WriteLine($"通过：工作区缩放与稳定性，模拟 {steps} 步，用时 {watch.ElapsedMilliseconds} ms");
+    }
+}

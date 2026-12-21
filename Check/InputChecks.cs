@@ -1,0 +1,164 @@
+using System.Numerics;
+using Yueyue;
+using static Yueyue.Activity;
+using static Yueyue.Pointer;
+
+static partial class Checks
+{
+    public static void TimelineAndGestures()
+    {
+        CompareRefreshRates();
+        foreach (float size in new[] { 60f, 180f })
+        {
+            TapAndLift(size);
+            ShakeAndCancel(size);
+            foreach (var phase in new[] { Falling, Sliding, Landing }) CatchToss(size, phase);
+        }
+        Console.WriteLine("通过：24/60/144 Hz 逐步一致；两种尺寸的命中、轻点、缓提、猛晃、取消与再抓");
+    }
+
+    private static void CompareRefreshRates()
+    {
+        const int seconds = 20;
+        var reference = new Frame[seconds * Simulation.Hz];
+        var hand = new Trial().Hand;
+        var end = hand + new Vector2(70, -60);
+        Input[] events =
+        [
+            new(TimeSpan.FromMilliseconds(3), Down, hand),
+            new(TimeSpan.FromMilliseconds(13), Up, hand),
+            new(TimeSpan.FromMilliseconds(30), Down, hand),
+            new(TimeSpan.FromMilliseconds(30), Up, hand),
+            new(TimeSpan.FromMilliseconds(50), Down, hand),
+            new(TimeSpan.FromMilliseconds(317), Move, hand - new Vector2(0, 60)),
+            new(TimeSpan.FromMilliseconds(371), Move, end),
+            new(TimeSpan.FromMilliseconds(371), Up, end),
+            new(TimeSpan.FromSeconds(1), Leave),
+            new(TimeSpan.FromSeconds(7.9), Move, hand),
+            new(TimeSpan.FromSeconds(9), Leave)
+        ];
+
+        foreach (int hz in new[] { 24, 60, 144 })
+        {
+            var t = new Trial();
+            int next = 0, index = 0;
+            void Compare(Frame f)
+            {
+                t.Expect(index < reference.Length && f.Step == index + 1, "缺步或重复步");
+                if (index == 0) t.Expect(f.Interactions == new Interactions(1, 1, 1, 0, ReleaseKind.Tap),
+                    "同一步点击应只记一次");
+                if (index == 1) t.Expect(f.Interactions == new Interactions(2, 2, 2, 0, ReleaseKind.Tap),
+                    "同刻按、放应按输入顺序处理");
+                if (hz == 24) reference[index] = f;
+                else if (reference[index] != f) t.Expect(false, $"{hz} Hz 与 24 Hz 不同，应为 {reference[index]}");
+                index++;
+            }
+            for (int display = 1; display <= seconds * hz; display++)
+            {
+                var at = TimeSpan.FromTicks((long)display * TimeSpan.TicksPerSecond / hz);
+                int first = next;
+                while (next < events.Length && events[next].At <= at) next++;
+                t.Sim.Advance(at - t.Sim.Elapsed, events.AsSpan(first, next - first), Compare);
+                _ = t.State; // 各刷新率额外采样，不应影响后续决策。
+            }
+            t.Expect(index == reference.Length && t.State.Interactions == new Interactions(3, 3, 2, 1, ReleaseKind.Toss),
+                $"{hz} Hz 实际步数 {index} 或同刻移动、松手的处理次序错误");
+        }
+    }
+
+    private static void TapAndLift(float size)
+    {
+        var t = new Trial(size: size);
+        var feet = t.State.Feet;
+        var hand = t.Hand;
+        foreach (var miss in new[] { t.State.Pose.Tail.Heart, feet + Vector2.UnitX * size })
+        {
+            t.Send(Down, miss);
+            t.Expect(!t.Sim.HitTest(miss) && t.State.Activity == Idle && t.State.Interactions.Grabs == 0,
+                "尾尖或空白处不应接管");
+        }
+        t.Send(Down, hand);
+        t.Expect(t.State.Activity == Held && t.State.Feet == feet, "偏心抓取应立即生效且不跳变");
+        for (int i = 0; i < 8; i++)
+        {
+            t.Steps(1);
+            t.Send(Move, hand + Vector2.UnitX * ((i % 2 == 0 ? .02f : -.02f) * size));
+        }
+        t.Send(Up, hand);
+        t.Expect(t.State.Interactions == new Interactions(1, 1, 1, 0, ReleaseKind.Tap), "短时小抖动应仍算轻点");
+
+        foreach (float height in new[] { .035f, .85f })
+        {
+            t.Send(Down, hand);
+            var lift = Vector2.UnitY * (height * size);
+            t.Ramp(hand, hand - lift, 40);
+            t.Expect(Vector2.Distance(t.State.Feet, feet - lift) < .001f, "抓点漂移");
+            t.Send(Up, hand - lift);
+            t.Expect(t.State.Activity == Falling && t.State.Velocity == default &&
+                t.State.Interactions is { LastRelease: ReleaseKind.Place, Taps: 1, Roughs: 0 }, "缓放不应带甩速或算轻点");
+            int cushion = 0;
+            t.Steps(55, f => { if (f.Activity == Landing) cushion++; });
+            t.Expect(t.State.Grounded && (height < .05f ? cushion == 0 : cushion > 1),
+                $"提起 {height} 倍身高，缓冲 {cushion} 步");
+        }
+    }
+
+    private static void ShakeAndCancel(float size)
+    {
+        var t = new Trial(size: size);
+        var hand = t.Hand;
+        t.Send(Down, hand);
+        foreach (float x in new[] { .22f, -.22f, .22f, -.22f, 0 })
+        {
+            t.Steps(2);
+            t.Send(Move, hand + Vector2.UnitX * (size * x));
+        }
+        t.Expect(t.State.Interactions.Roughs == 1 && t.State.Displeasure > 0, "应在回到原位前察觉累积猛晃");
+        t.Steps(18);
+        float before = t.State.Displeasure;
+        t.Send(Up, hand);
+        t.Expect(t.State.Interactions == new Interactions(1, 1, 0, 1, ReleaseKind.Place)
+            && t.State.Displeasure == before, "停住后松开不能重复处罚或产生甩速");
+
+        t = new Trial(size: size);
+        t.Send(Down, t.Hand);
+        t.Ramp(hand, hand + new Vector2(.45f, -.5f) * size, 4);
+        float stopped = t.State.Feet.X;
+        t.Send(Cancel);
+        t.Expect(t.State.Activity == Falling && t.State.Velocity == default, "取消时不能沿用手速");
+        t.Send(Up, Vector2.Zero);
+        t.Steps(45);
+        t.Expect(t.State.Grounded && t.State.Feet.X == stopped &&
+            t.State.Interactions is { Releases: 1, LastRelease: ReleaseKind.Cancel }, "取消后不应滑行或响应迟到的松手");
+
+        t.Send(Down, t.Hand);
+        t.Send(Up, new Vector2(2000, 1100));
+        t.Expect(t.State.Activity != Held && t.State.Grounded && t.State.Feet.X < 840, "越界松手不应卡住或穿墙");
+    }
+
+    private static void CatchToss(float size, Activity phase)
+    {
+        var t = new Trial(size: size);
+        var hand = t.Hand;
+        var raised = hand - Vector2.UnitY * (.14f * size);
+        t.Send(Down, hand);
+        t.Ramp(hand, raised, 12);
+        t.Ramp(raised, raised + Vector2.UnitX * (.55f * size), 3);
+        t.Send(Up, t.Hand);
+        t.Expect(t.State.Activity == Falling && t.State.Interactions.LastRelease == ReleaseKind.Toss &&
+            t.State.Velocity.X > 0 && t.State.Velocity.Length() < 5 * size, "甩放应有界且沿手势方向");
+        t.Steps(2);
+        t.Until(f => f.Activity == phase, 60, $"未能进入 {phase}");
+        var caught = t.State.Feet;
+        t.Send(Down, t.Hand);
+        t.Expect(t.State.Activity == Held && t.State.Velocity == default &&
+            t.State.Interactions.LastRelease == ReleaseKind.None, $"{phase} 再抓未清空上一手");
+        t.Steps(phase == Falling ? 4 : 30);
+        t.Expect(t.State.Activity == Held && t.State.Feet == caught, "旧动作打断了抓取");
+        t.Send(Up, t.Hand);
+        t.Steps(40);
+        t.Expect(t.State.Grounded && MathF.Abs(t.State.Feet.X - caught.X) < .001f &&
+            t.State.Interactions == new Interactions(2, 2, 0, 1, ReleaseKind.Place),
+            $"{phase} 再抓再放后误判轻点、沿用速度或重复处罚");
+    }
+}
