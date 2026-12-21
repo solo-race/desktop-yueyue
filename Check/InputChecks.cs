@@ -12,6 +12,7 @@ static partial class Checks
         {
             TapAndLift(size);
             ShakeAndCancel(size);
+            SqueezeDuringFlight(size);
             foreach (var phase in new[] { Falling, Sliding, Landing }) CatchToss(size, phase);
         }
         Console.WriteLine("通过：24/60/144 Hz 逐步一致；两种尺寸的命中、轻点、缓提、猛晃、取消与再抓");
@@ -134,6 +135,24 @@ static partial class Checks
         t.Send(Down, t.Hand);
         t.Send(Up, new Vector2(2000, 1100));
         t.Expect(t.State.Activity != Held && t.State.Grounded && t.State.Feet.X < 840, "越界松手不应卡住或穿墙");
+    }
+
+    private static void SqueezeDuringFlight(float size)
+    {
+        var t = new Trial(size: size);
+        var hand = t.Hand;
+        t.Send(Down, hand);
+        t.Ramp(hand, hand + new Vector2(.45f, -.6f) * size, 3);
+        t.Send(Up, t.Hand);
+        t.Expect(t.State.Activity == Falling && t.State.Velocity.X > 0 && t.State.Velocity.Y < 0,
+            "缩小前应向右上方飞行");
+        t.Sim.SetWorkspace(new Workspace(-20, 0, 40, size));
+        var pinned = t.State.Feet;
+        t.Expect(t.State.Grounded && t.State.Velocity == default && t.State.Activity == Landing,
+            "缩至贴墙着地时应立即消除惯性并缓冲");
+        t.Sim.SetWorkspace(new Workspace(-100, 0, 940, 500));
+        t.Steps(45, f => t.Expect(f.Feet.X == pinned.X && f.Grounded && f.Velocity == default,
+            "放宽工作区后不应再次飞出或贴墙抖动"));
     }
 
     private static void CatchToss(float size, Activity phase)

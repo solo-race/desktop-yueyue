@@ -66,6 +66,11 @@ public sealed partial class Simulation
         if (grounded && activity != Held) feet.Y = desk.Floor;
         feet = Constrain(feet);
         OnDeskChanged();
+        if (activity is Falling or Sliding)
+        {
+            StopAtEdges();
+            if (OnFloor && velocity.Y >= 0 && (activity == Falling || velocity.X == 0)) TouchDown();
+        }
     }
 
     private void Tick(Action<Frame>? onStep)
