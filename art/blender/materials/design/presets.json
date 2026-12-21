@@ -1,0 +1,35 @@
+{
+  "cloth": {
+    "twill":         {"ground":"twill",     "rgb":[0.030,0.027,0.036],       "rough":0.84,  "spec":0.062, "fuzz":0.09,  "aniso":0.22},
+    "broadcloth":    {"ground":"woven",     "rgb":[0.011,0.009,0.015],       "rough":0.90,  "spec":0.06,  "fuzz":0.055},
+    "lawn":          {"ground":"crepe",     "rgb":[0.038,0.026,0.039],       "rough":0.78,  "spec":0.10,  "fuzz":0.12,  "air":0.077},
+    "georgette":     {"ground":"georgette", "rgb":[0.020,0.015,0.023],       "rough":0.859, "spec":0.046, "fuzz":0.101, "air":0.217},
+    "organza":       {"ground":"crepe",     "rgb":[0.018,0.010,0.016],       "rough":0.71,  "spec":0.125, "fuzz":0.116, "trim":"lace"},
+    "velvet":        {"ground":"velvet",    "rgb":[0.019,0.007,0.014],       "rough":0.94,  "spec":0.027, "fuzz":0.31},
+    "velvet_band":   {"ground":"velvet",    "rgb":[0.019,0.007,0.014],       "rough":0.94,  "spec":0.027, "fuzz":0.31,  "trim":"plush"},
+    "flower_band":   {"ground":"woven",     "rgb":[0.030,0.015,0.024],       "rough":0.605, "spec":0.21,  "fuzz":0.11,  "aniso":0.64, "trim":"band"},
+    "duchesse":      {"ground":"duchesse",  "rgb":[0.031,0.012,0.024],       "rough":0.571, "spec":0.194, "fuzz":0.073, "aniso":0.60},
+    "corded_silk":   {"ground":"cord",      "rgb":[0.030,0.012,0.025],       "rough":0.493, "spec":0.276, "fuzz":0.088, "aniso":0.51},
+    "soutache":      {"ground":"soutache",  "rgb":[0.084,0.047,0.057],       "rough":0.538, "spec":0.209, "fuzz":0.085, "aniso":0.47},
+    "tucked_silk":   {"ground":"satin",     "rgb":[0.032,0.020,0.031],       "rough":0.651, "spec":0.164, "fuzz":0.098, "aniso":0.49, "trim":"tucks"},
+    "dense_velvet":  {"ground":"velvet",    "rgb":[0.016,0.009,0.015],       "rough":0.85,  "spec":0.068, "fuzz":0.156},
+    "faille":        {"ground":"satin",     "rgb":[0.019,0.013,0.020],       "rough":0.744, "spec":0.082, "fuzz":0.092, "aniso":0.40},
+    "satin":         {"ground":"satin",     "rgb":[0.019,0.012,0.018],       "rough":0.697, "spec":0.11,  "fuzz":0.107, "aniso":0.40},
+    "piping":        {"ground":"woven",     "rgb":[0.013,0.009,0.015],       "rough":0.72,  "spec":0.11,  "fuzz":0.065, "box":true},
+    "floss":         {"ground":"woven",     "rgb":[0.113,0.062,0.077],       "rough":0.58,  "spec":0.22,  "fuzz":0.16,  "box":true},
+    "picot":         {"ground":"woven",     "rgb":[0.154,0.105,0.115],       "rough":0.56,  "spec":0.236, "fuzz":0.12,  "aniso":0.35, "trim":"picot"},
+    "backstitch":    {"ground":"woven",     "rgb":[0.128,0.069,0.086],       "rough":0.66,  "spec":0.14,  "fuzz":0.097, "aniso":0.36, "trim":"stitch"},
+    "bobbin_lace":   {"ground":"woven",     "rgb":[0.014,0.008,0.014],       "rough":0.64,  "spec":0.158, "fuzz":0.128, "aniso":0.31, "trim":"bobbin"},
+    "turned_hem":    {"ground":"woven",     "rgb":[0.016,0.012,0.019],       "rough":0.788, "spec":0.095, "fuzz":0.114, "trim":"fold"},
+    "lining":        {"ground":"woven",     "rgb":[0.07182,0.04788,0.0693],  "rough":0.672, "spec":0.132, "fuzz":0.108, "aniso":0.46},
+    "batiste":       {"ground":"crepe",     "rgb":[0.051,0.032,0.047],       "rough":0.736, "spec":0.111, "fuzz":0.128, "air":0.398},
+    "satin_reverse": {"ground":"satin",     "rgb":[0.025,0.009,0.018],       "rough":0.62,  "spec":0.15,  "fuzz":0.095, "box":true}
+  },
+  "notions": {
+    "pearl":         {"rgb":[0.682,0.535,0.521], "rough":0.30,  "metal":0.312, "coat":0.56, "iridescence":412},
+    "cabochon":      {"rgb":[0.541,0.062,0.120], "rough":0.138, "metal":0,     "coat":0.12, "iridescence":0},
+    "silver":        {"rgb":[0.257,0.220,0.192], "rough":0.234, "metal":0.98,  "coat":0.04, "iridescence":0},
+    "beaded_silver": {"rgb":[0.510,0.453,0.417], "rough":0.252, "metal":0.957, "coat":0.05, "iridescence":0},
+    "foil":          {"rgb":[0.319,0.010,0.029], "rough":0.337, "metal":0.58,  "coat":0.12, "iridescence":0}
+  }
+}
