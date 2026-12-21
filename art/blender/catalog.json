@@ -1,0 +1,47 @@
+{
+  "blender": "5.3.0",
+  "recipe_author": "solo-race",
+  "model_sha256": {
+    "st":        "279b57581ddb86681fb0c09e90ba88a166f6ae7425852c0cb46381433aa26b46",
+    "contour":   "8f0dd81787e7c676897b76a11d4de412dcf48f4f63fa07cb924c7dece914a1a2",
+    "profile04": "11798526420463d3f65f37164a335493c04b2370d9b9216f0830a1879e78818d",
+    "crescent":  "00a0d5e91ed57814825d720c516da08f7f420062073f698f9fde7d9fa116ad02",
+    "moonfall":  "29af168d23380865905a7fec4e2c38d92ba2510e14ad2d0782d7c5d8cbcddf80",
+    "voile":     "45570e8953e429ce7918a10396a9847eadf4677ea785b40b3980452cfb6c2f8d",
+    "r12":       "38a0eb0b2163644a6f1451b5e46843662bceca00ef128cabd40a4821db4a2c29",
+    "t12":       "7ae60a25ada2bfc346be7f4df9bdd6739dd002320fc3e9fb6a1390da15a24d39",
+    "cove":      "4dcab1d7a385fdf3a96765be9a7787c74a42074bdaedc22cd2b365fafed4d9db"
+  },
+  "selected_reed_shoulder_sha256": "2d3ae27978846053a8b873074f95b0be937ab9c1247219e43fb6bb3887a514e2",
+  "stages": {
+    "contour:build": {"inputs": ["st"], "outputs": ["C-contour.blend"]},
+    "crescent:build": {"inputs": ["profile04", "crescent"], "outputs": ["C+.blend", "04.blend", "A.blend", "B.blend", "C.blend"]},
+    "voile:build": {"inputs": ["profile04", "moonfall"], "outputs": ["Voile-fit.blend", "Moonfall-Voile.blend"]},
+    "materials.design.swatchbook:build": {"inputs": [], "outputs": ["Textiles.blend"]},
+    "iris.make:build": {"inputs": ["r12"], "outputs": ["IrisT12.blend"]},
+    "iris.recipe:build": {"inputs": ["t12"], "outputs": ["IrisNocturne.blend"]},
+    "iris.fit:build": {"inputs": ["t12", "contour", "crescent", "voile"], "outputs": ["IrisNocturne-fit.blend"]},
+    "lune.recipe:build": {"inputs": ["crescent"], "outputs": ["Lune-shoes.blend"]},
+    "lune.study:build": {"inputs": ["t12"], "outputs": ["Lune.blend"]},
+    "lune.study:air": {"inputs": ["t12"], "outputs": ["Lune.blend"]},
+    "lune.study:smoke": {"inputs": ["t12"], "outputs": ["Lune.blend"]},
+    "lune.study:ink": {"inputs": ["t12"], "outputs": ["Lune.blend"]},
+    "reed:build": {"inputs": ["cove", "inventory"], "outputs": ["Crescent-Arc-Reed-Shoulder.blend", "shoulder_before.json"]},
+    "reed:verify": {"inputs": ["cove", "inventory"], "outputs": ["check.json"]}
+  },
+  "recipes": {
+    "contour": ["contour:build"],
+    "crescent": ["crescent:build"],
+    "voile": ["voile:build"],
+    "textiles": ["materials.design.swatchbook:build"],
+    "iris-t12": ["iris.make:build"],
+    "nocturne": ["iris.recipe:build"],
+    "iris-fit": ["iris.recipe:build", "iris.fit:build"],
+    "lune-shoes": ["lune.recipe:build"],
+    "lune": ["iris.recipe:build", "iris.fit:build", "lune.recipe:build", "lune.study:build"],
+    "lune-air": ["iris.recipe:build", "iris.fit:build", "lune.recipe:build", "lune.study:air"],
+    "lune-smoke": ["iris.recipe:build", "iris.fit:build", "lune.recipe:build", "lune.study:smoke"],
+    "lune-ink": ["iris.recipe:build", "iris.fit:build", "lune.recipe:build", "lune.study:ink"],
+    "reed-shoulder": ["reed:build", "reed:verify"]
+  }
+}

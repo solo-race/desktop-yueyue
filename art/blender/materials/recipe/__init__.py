@@ -11,13 +11,15 @@ import numpy as np
 
 from . import shaders, weave
 
+PRESETS = "design/presets.json"
+
 
 class Library:
     """Build editable materials, sharing packed images but not shader nodes."""
 
     def __init__(self, label="Textile"):
         self.label = label
-        path = Path(__file__).resolve().parents[1] / "design" / "presets.json"
+        path = Path(__file__).resolve().parents[1] / PRESETS
         self.presets = json.loads(path.read_bytes())
         self._images = {}
 

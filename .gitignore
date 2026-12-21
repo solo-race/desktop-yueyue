@@ -3,3 +3,5 @@ obj/
 __pycache__/
 *.pyc
 /local/
+*.blend
+*.blend[0-9]*
