@@ -27,6 +27,7 @@ try
     var travel = new Vector2(90, -150);
     Send(Pointer.Move, hand + travel);
     Expect(sim.State.Feet == feet + travel, "抓点漂移");
+    sim.Advance(TimeSpan.FromSeconds(.25));
     Send(Pointer.Up, hand + travel);
     Expect(sim.State.Activity == Falling, "松开应下落");
     bool landed = false;

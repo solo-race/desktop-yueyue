@@ -7,17 +7,21 @@ public sealed partial class Simulation
 {
     public const int Hz = 60;
     private const float Dt = 1f / Hz;
+    private readonly Random random;
     private long step;
     private Workspace desk;
-    private Vector2 feet, velocity, grip;
+    private Vector2 feet, velocity;
+    private int facing = 1;
     private Activity activity = Idle;
-    private int age, releases;
-    private const int LandingSteps = 14;
+    private int age, duration;
+    private Plan plan = new(Intent.Idle, Reason.Start);
+    private float gait, fatigue, displeasure;
+    private Interactions interactions;
 
     public TimeSpan Elapsed { get; private set; }
     public float Size { get; }
-    public Frame State => new(step, feet, velocity, activity,
-        activity == Landing ? (float)age / LandingSteps : 0, OnFloor, releases);
+    public Frame State => new(step, feet, velocity, facing, activity, Progress, OnFloor, Support,
+        plan, fatigue, displeasure, interactions, CurrentPose());
 
     public Simulation(Workspace workspace, float size, int seed = 27)
     {
@@ -25,7 +29,10 @@ public sealed partial class Simulation
         if (!(float.IsFinite(size) && size > 0)) throw new ArgumentOutOfRangeException(nameof(size));
         desk = workspace;
         Size = size;
+        random = new Random(seed);
         feet = new(desk.Left + desk.Width / 2, desk.Floor);
+        Begin(Idle, 2 * Hz);
+        TickPose();
     }
 
     // 用绝对步号取整，不累计舍入到 TimeSpan 后的 1/60 秒误差。
@@ -43,40 +50,54 @@ public sealed partial class Simulation
                 throw new ArgumentException("输入须在当前时间段内按时间排序，坐标须有限。", nameof(inputs));
             while (TimeOf(step + 1) < input.At) Tick(onStep);
             Elapsed = input.At;
-            Handle(input);
+            Observe(input);
+            HandleDrag(input);
         }
         while (TimeOf(step + 1) <= end) Tick(onStep);
         Elapsed = end;
+    }
+
+    public void SetWorkspace(Workspace workspace)
+    {
+        workspace.Validate();
+        if (desk == workspace) return;
+        bool grounded = OnFloor;
+        desk = workspace;
+        if (grounded && activity != Held) feet.Y = desk.Floor;
+        feet = Constrain(feet);
+        OnDeskChanged();
     }
 
     private void Tick(Action<Frame>? onStep)
     {
         Elapsed = TimeOf(++step);
         age++;
-        if (activity == Falling)
-        {
-            velocity.Y += 9 * Size * Dt;
-            feet = Constrain(feet + velocity * Dt);
-            if (OnFloor)
-            {
-                velocity = default;
-                Begin(Landing);
-            }
-        }
-        else if (activity == Landing && age >= LandingSteps) Begin(Idle);
+        if (Interrupted) TickMotion();
+        else TickAutonomy();
+        TickPose();
         onStep?.Invoke(State);
     }
 
-    private void Begin(Activity next)
+    private bool Interrupted => activity is Held or Falling or Landing or Sliding;
+
+    private void Begin(Activity next, int steps = 0)
     {
         activity = next;
+        duration = steps;
         age = 0;
     }
 
+    private float Progress => activity == Walking ? gait : MathF.Min(1, (float)age / (duration > 0 ? duration : 15));
+    private Contact Support => !OnFloor || activity == Held ? Contact.None
+        : activity != Walking || gait is < .08f or > .92f or (>= .42f and <= .58f) ? Contact.Both
+        : gait < .5f ? Contact.Left : Contact.Right;
+
     private bool OnFloor => feet.Y == desk.Floor;
     private float Margin => MathF.Min(Size * .24f, desk.Width / 2);
+    private float MinX => desk.Left + Margin;
+    private float MaxX => MathF.Max(MinX, desk.Left + (desk.Width - Margin));
     private Vector2 Constrain(Vector2 p) => new(
-        Math.Clamp(p.X, desk.Left + Margin, desk.Left + (desk.Width - Margin)),
+        Math.Clamp(p.X, MinX, MaxX),
         Math.Clamp(p.Y, MathF.Min(desk.Top + Size, desk.Floor), desk.Floor));
 
     public bool HitTest(Vector2 position)
@@ -90,22 +111,5 @@ public sealed partial class Simulation
     {
         var scaled = new Vector2(p.X / rx, (p.Y - y) / ry);
         return scaled.LengthSquared() <= 1;
-    }
-
-    private void Handle(Input input)
-    {
-        if (input.Kind == Pointer.Down && activity != Held && HitTest(input.Position))
-        {
-            grip = input.Position - feet;
-            velocity = default;
-            Begin(Held);
-        }
-        if (activity != Held) return;
-        if (input.Kind is Pointer.Move or Pointer.Up) feet = Constrain(input.Position - grip);
-        if (input.Kind is Pointer.Up or Pointer.Cancel)
-        {
-            releases++;
-            Begin(OnFloor ? Idle : Falling);
-        }
     }
 }
