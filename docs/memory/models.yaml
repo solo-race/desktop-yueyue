@@ -1,0 +1,57 @@
+version: 1
+path_base: repository
+selections:
+  body:
+    recipe: contour
+    design: C Contour
+    frame: 1
+    checks: [skeleton, weights, soles, neck_seam]
+    source: art/blender/contour/verify.py
+  head:
+    recipe: crescent
+    design: C+
+    frame: 21
+    presets: ["04", A, B, C, C+]
+    apply_as_group: true
+    controls:
+      中脸微收: 0.75
+      颊颌微收: 0.75
+      orbit_mm: 5
+      orbit_max_mm: 6
+    checks: [topology, drivers, evaluated_positions]
+    source: art/blender/crescent/orbit.py
+  hair:
+    recipe: voile
+    design: Moonfall-Voile
+    fit_to: profile04
+    checks: [semantic_signature]
+    source: art/blender/voile/signature.py
+  dress:
+    recipe: iris-fit
+    design: Iris Nocturne
+    checks: [panels, uv, shaders]
+    source: art/blender/iris/check_fabric.py
+  footwear:
+    recipe: lune
+    fit_to: crescent
+    frame: 21
+    take_up_fraction: 0.03
+    take_up_control: 0.75
+    control_source: art/blender/lune/recipe/stocking.py
+    thickness: veil
+    variants: [lune-air, lune-smoke, lune-ink]
+    source: art/blender/lune/recipe/knit.py
+  neck_and_hair:
+    recipe: reed-shoulder
+    design: Reed-Shoulder
+    base: cove
+    frame: 21
+    enabled_controls: [12, 13, 14, 15, 16, 17]
+    inventory:
+      sha256_of: crescent
+      mm_per_unit: 1000
+      object: Gunner.Head
+      pieces: ["1053", "1159"]
+    checks: [reopen, revert_to_base, neck_seam, blink, hair, shoulder_sweep]
+    save_sampled_pose: false
+    source: art/blender/reed/validation.py

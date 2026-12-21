@@ -1,0 +1,31 @@
+version: 1
+path_base: repository
+project: Yueyue
+documents:
+  usage: README.md
+  development: AGENTS.md
+  art: docs/art/index.yaml
+  memory: docs/memory/index.yaml
+modules:
+  simulation:
+    project: Yueyue/Yueyue.csproj
+    depends_on: []
+    sources:
+      frames: Yueyue/Model.cs
+      clock_and_workspace: Yueyue/Simulation.cs
+      decisions: Yueyue/Autonomy.cs
+      gestures_and_physics: Yueyue/Motion.cs
+      attention_and_pose: Yueyue/Pose.cs
+  check:
+    project: Check/Check.csproj
+    depends_on: [simulation]
+    sources:
+      cli: Check/Program.cs
+      trial: Check/Trial.cs
+      inputs_and_gestures: Check/InputChecks.cs
+      behavior_and_stability: Check/BehaviorChecks.cs
+      demo: Check/Demo.cs
+commands:
+  build: [dotnet, build, Check, -c, Release]
+  test: [dotnet, run, --project, Check, -c, Release, --, test]
+  demo: [dotnet, run, --project, Check, -c, Release, --, demo, --seed, "27"]

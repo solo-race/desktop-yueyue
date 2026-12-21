@@ -13,4 +13,4 @@ dotnet run --project Check -c Release -- demo --seed 27
 
 本版用合成身体区域验证交互，不创建窗口。透明显示、真实鼠标捕获和穿透、缩放及资源对齐需在 Windows x64 和 Ubuntu amd64 分别实机验证。
 
-[项目索引](docs/index.md) · [设计记忆索引](docs/memory/index.md)
+[项目索引](docs/index.yaml) · [离线建模索引](docs/art/index.yaml) · [设计记忆索引](docs/memory/index.yaml)

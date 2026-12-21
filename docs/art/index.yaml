@@ -1,0 +1,71 @@
+version: 1
+path_base: repository
+documents:
+  guide: docs/art/build.md
+  selections: docs/memory/models.yaml
+  catalog: art/blender/catalog.json
+commands:
+  check: [python3, art/blender/check.py]
+  help: [python3, art/blender/build.py, --help]
+  build: [python3, art/blender/build.py, "<recipe>"]
+materials:
+  library: art/blender/materials/recipe/__init__.py
+  presets: art/blender/materials/design/presets.json
+# Keys match catalog.recipes. Only the catalog specifies hashes, stage order and outputs.
+recipes:
+  contour:
+    purpose: K1 Body C 体型与接缝
+    source: art/blender/contour/__init__.py
+    private_inputs: [st]
+  crescent:
+    purpose: Profile 05 头型重放与 C+ 核对
+    source: art/blender/crescent/__init__.py
+    private_inputs: [profile04, crescent]
+  voile:
+    purpose: Moonfall-Voile 试戴与独立发型
+    source: art/blender/voile/__init__.py
+    private_inputs: [profile04, moonfall]
+  textiles:
+    purpose: 共享材质色板
+    source: art/blender/materials/design/swatchbook.py
+    private_inputs: []
+  iris-t12:
+    purpose: Iris 裁片与裙身
+    source: art/blender/iris/make.py
+    private_inputs: [r12]
+  nocturne:
+    purpose: Iris Nocturne 面料与整烫
+    source: art/blender/iris/recipe/__init__.py
+    private_inputs: [t12]
+  iris-fit:
+    purpose: Nocturne 连衣裙与发型试装
+    source: art/blender/iris/fit.py
+    private_inputs: [t12, contour, crescent, voile]
+  lune-shoes:
+    purpose: Lune 鞋袜与局部腿形
+    source: art/blender/lune/recipe/__init__.py
+    private_inputs: [crescent]
+  lune:
+    purpose: Lune 与 Nocturne 全套试装
+    source: art/blender/lune/study.py
+    private_inputs: [t12, contour, crescent, voile]
+    thickness: veil
+  lune-air:
+    variant_of: lune
+    source: art/blender/lune/study.py
+    private_inputs: [t12, contour, crescent, voile]
+    thickness: air
+  lune-smoke:
+    variant_of: lune
+    source: art/blender/lune/study.py
+    private_inputs: [t12, contour, crescent, voile]
+    thickness: smoke
+  lune-ink:
+    variant_of: lune
+    source: art/blender/lune/study.py
+    private_inputs: [t12, contour, crescent, voile]
+    thickness: ink
+  reed-shoulder:
+    purpose: Reed-Shoulder 头颈、发束、耳后着色与避肩修正
+    source: art/blender/reed/__init__.py
+    private_inputs: [cove, inventory]

@@ -1,0 +1,32 @@
+version: 1
+path_base: repository
+topics:
+  time:
+    api: Simulation.Advance
+    step_hz: 60
+    elapsed: host_delta
+    input_timestamp: session_absolute
+    equal_timestamp_order: supplied
+    observe: onStep
+    sources: [Yueyue/Simulation.cs, Check/InputChecks.cs]
+  coordinates:
+    anchor: Frame.Feet
+    positive_x: right
+    positive_y: down
+    gaze_space: screen
+    mirror_gaze_on_turn: false
+    tail_tip: heart
+    tail_grabbable: false
+    sources: [Yueyue/Model.cs, Yueyue/Pose.cs, Check/BehaviorChecks.cs]
+  interruption:
+    intent: Frame.Plan
+    action: Frame.Activity
+    pause_on: Held
+    resume_after: stable_landing
+    target_requirements: [nearby, reachable, not_passed]
+    sources: [Yueyue/Autonomy.cs, Yueyue/Motion.cs, Check/BehaviorChecks.cs]
+  modeling:
+    selections: docs/memory/models.yaml
+    recipes: docs/art/index.yaml
+    references: art/blender/catalog.json
+    promote_candidates_automatically: false

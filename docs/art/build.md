@@ -1,0 +1,22 @@
+# 离线检查与重建
+
+在仓库根目录用 Python 3.11+ 标准库执行：
+
+```sh
+python3 art/blender/check.py
+python3 art/blender/build.py --help
+```
+
+[静态检查](../../art/blender/check.py)不导入配方，只检查语法、包内引用、入口与文件路径、清单、材质预设和色板。实际重建需要 Blender 5.3.0（含 Cycles、NumPy 和 Blender 的 Python 模块），不能用普通 Python 直接运行配方。
+
+把获准使用的输入放在 Git 忽略的 `local/input/`，按[配方索引](index.yaml)中对应的 `private_inputs` 键命名为 `键.blend`，唯独 `inventory` 用 `inventory.json`。外链贴图与库须保持原相对布局；也可用 `--inputs 目录` 指定整套输入，或重复 `--input 键=路径` 指向原文件。示例：
+
+```sh
+python3 art/blender/build.py textiles
+python3 art/blender/build.py contour --input st=local/input/ST.blend --out local/output/contour-01
+python3 art/blender/build.py reed-shoulder
+```
+
+[启动器](../../art/blender/build.py)默认从 PATH 查找 Blender，也接受 `--blender 可执行文件`。每个步骤在独立后台进程中运行，默认写到新目录 `local/output/配方名/`。目录已存在时改用新 `--out`，不能覆盖。缺输入、哈希不符、依赖或检查失败即停止；检查失败时保留的中间文件不是有效结果。输出含私有几何、贴图或清单数据，全部仅供本地使用。
+
+[配方清单](../../art/blender/catalog.json)指定各阶段的输入、校验哈希与输出。造型选项和验收依据见[建模约定](../memory/models.yaml)。
