@@ -48,7 +48,7 @@ def build(inputs, out):
     old = snapshot(objects)
     fixed = triangles(objects[0])
     old_keys = original_keys(objects[0], 69)
-    sculpt(bpy.context.scene, {"preset": "C"})
+    sculpt(bpy.context.scene)
     head, lid, _ = objects
     install(head, lid)
     assert len(head.data.shape_keys.key_blocks) == 83 and original_keys(head, 69) == old_keys

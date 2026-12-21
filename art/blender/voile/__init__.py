@@ -1,6 +1,5 @@
 """Assemble the standing Moonfall / Voile study on the selected Profile 04."""
 from collections import Counter
-from hashlib import sha256
 from math import radians
 from pathlib import Path
 
@@ -32,9 +31,6 @@ def portrait_view():
 
 
 def assemble(scene, source):
-    if (sha256(source.read_bytes()).hexdigest() != HAIR_SHA
-            or sha256(Path(bpy.data.filepath).read_bytes()).hexdigest() != HEAD_SHA):
-        raise ValueError("Use the archived Moonfall and the selected Profile 04 (taper01)")
     head = scene.objects["Gunner.Head"]
     assert head["中脸微收"] == head["颊颌微收"] == .75
     assert head.data.shape_keys.key_blocks["Yueyue · 颞颧连续弧"].value == 1

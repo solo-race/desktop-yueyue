@@ -160,8 +160,6 @@ def tailor(scene):
 
 def build(inputs, out):
     target = out / 'IrisNocturne.blend'
-    if target.exists():
-        raise FileExistsError(target)
     t12 = inputs['t12']
     bpy.ops.wm.open_mainfile(filepath=str(t12), use_scripts=False)
     details = tailor(bpy.context.scene)

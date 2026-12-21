@@ -67,8 +67,6 @@ def _fit(inputs, out, grade):
     source = out / 'IrisNocturne-fit.blend'
     candidate = out / 'Lune-shoes.blend'
     path = out / 'Lune.blend'
-    if path.exists():
-        raise FileExistsError(path)
     bpy.ops.wm.open_mainfile(filepath=str(source), use_scripts=False)
     scene = bpy.context.scene
     require_fit(scene)

@@ -37,14 +37,11 @@ def build(inputs, out):
     from ..check import check_standalone
 
     path = out / 'Lune-shoes.blend'
-    if path.exists():
-        raise FileExistsError(path)
     face = inputs['crescent']
     bpy.ops.wm.open_mainfile(filepath=str(face), use_scripts=False)
     scene = bpy.context.scene
-    if (not bpy.app.background or len(bpy.data.scenes) != 1
-            or Path(bpy.data.filepath).resolve() != face.resolve()):
-        raise ValueError('Build Lune in background mode from the C+ checkpoint')
+    if len(bpy.data.scenes) != 1 or Path(bpy.data.filepath).resolve() != face.resolve():
+        raise ValueError('Expected a single scene from the C+ checkpoint')
     scene.frame_set(FRAME)
     require_pose(scene)
     template = [*scene.objects, *bpy.data.collections, *bpy.data.palettes]

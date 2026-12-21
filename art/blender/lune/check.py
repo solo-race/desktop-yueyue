@@ -205,8 +205,6 @@ def check_standalone(scene):
 
 
 def check(source, grade, candidate):
-    if not __debug__:
-        raise RuntimeError('Run without -O: Lune verification requires assertions')
     scene = bpy.context.scene
     assert scene.name == 'Lune | Nocturne · fitting' and scene.frame_current == 21
     pieces()

@@ -186,11 +186,7 @@ def samples(scene, page, mats, ink):
 
 
 def build(inputs, out):
-    if not bpy.app.background or bpy.data.filepath:
-        raise RuntimeError('Start a blank background session, not a model')
     target = out / 'Textiles.blend'
-    if target.exists():
-        raise FileExistsError(target)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     # Match the headless worker: no thumbnail write outside this new directory.
     bpy.context.preferences.filepaths.file_preview_type = 'NONE'

@@ -17,8 +17,6 @@ def open_study(path):
 
 def build(inputs, out):
     target = out / 'IrisNocturne-fit.blend'
-    if target.exists():
-        raise FileExistsError(target)
     dress = out / 'IrisNocturne.blend'
     points = open_study(inputs['contour'])
     face_points = open_study(inputs['crescent'])

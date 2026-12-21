@@ -29,8 +29,6 @@ def verify(expected):
 
 
 def export(path):
-    if path.exists() or path.suffix.lower() != ".blend":
-        raise ValueError("Pass a fresh .blend output")
     source = Path(bpy.data.filepath)
     assert "Gunner.Head" in bpy.context.scene.objects
     stage = bpy.data.scenes.new(STAGE)

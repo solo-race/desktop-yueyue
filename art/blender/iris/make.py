@@ -44,8 +44,6 @@ def check_sections():
 
 def build(inputs, out):
     path = out / 'IrisT12.blend'
-    if path.exists():
-        raise FileExistsError(path)
     bpy.ops.wm.open_mainfile(filepath=str(inputs['r12']), use_scripts=False)
     scene = bpy.context.scene
     scene.frame_set(21)

@@ -1,6 +1,5 @@
 """Static regression checks in Blender, with Voile-fit.blend as the active file."""
 from collections import Counter
-from hashlib import sha256
 from itertools import combinations
 
 import bmesh
@@ -8,7 +7,7 @@ import bpy
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
-from . import HAIR, HEAD_SHA, HAIR_SHA
+from . import HAIR
 
 CAP = "MF | 01.00 | parted scalp lining"
 HEAD = "Gunner.Head"
@@ -130,8 +129,7 @@ def check(base, source):
                 work.append(name)
     assert connected == parts.keys(), parts.keys() - connected
 
-    for path, digest in ((base, HEAD_SHA), (source, HAIR_SHA)):
-        assert sha256(path.read_bytes()).hexdigest() == digest
+    for path in (base, source):
         bpy.ops.wm.open_mainfile(filepath=str(path), use_scripts=False, load_ui=False)
         bpy.context.view_layer.update()
         if path == base:

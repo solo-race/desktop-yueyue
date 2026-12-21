@@ -13,6 +13,7 @@ from .validation import (check_blink, check_sweep, collisions, cross_fit, seam, 
                          shoulder, surface_check)
 
 NAME='Crescent-Arc-Reed-Shoulder.blend'
+# check.py matches this reference to the catalog; build.py validates the inventory.
 CRESCENT = '00a0d5e91ed57814825d720c516da08f7f420062073f698f9fde7d9fa116ad02'
 GUIDE = """月月｜弧 · 芦苇 · 避肩   /   私有建模候选，不分发。
 第 21 帧，F12 起始视角为 −42°。切换相机可看 front / side / left 等。
@@ -33,16 +34,11 @@ ROT = np.array([[C,S,0.],[S,-C,0.],[0.,0.,1.]])
 
 
 def inventory(path):
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if (data["sha256"], data["frame"], data["mm_per_unit"]) != (CRESCENT, 21, 1000):
-        raise ValueError("inventory 需要第 21 帧 C+ 基准清单，单位为米")
-    parts = data["objects"][HEAD]["pieces"]
+    parts = json.loads(path.read_bytes())["objects"][HEAD]["pieces"]
     return {i: set(parts[str(i)]["vertices"]) for i in (1053, 1159)}
 
 
 def opened(path):
-    if not bpy.app.background:
-        raise RuntimeError("Reed-Shoulder 只在 Blender 后台运行")
     result = bpy.ops.wm.open_mainfile(filepath=str(path), load_ui=True, use_scripts=False)
     if result != {"FINISHED"}:
         raise RuntimeError(f"无法打开 {path.name}")
@@ -71,8 +67,6 @@ def camera(s, a, size=1000, samples=16):
 
 def build(inputs, out):
     target = out / NAME
-    if target.exists():
-        raise FileExistsError(target)
     pieces = inventory(inputs["inventory"])
     s = opened(inputs["cove"])
     orig = cove_signature(s)
@@ -102,8 +96,7 @@ def build(inputs, out):
     candidate = signature(s)
     for k in info.keys() - {"additional"}:
         assert info[k] == candidate[k], k
-    result = bpy.ops.wm.save_as_mainfile(filepath=str(target), compress=True,
-                                         relative_remap=False, check_existing=True)
+    result = bpy.ops.wm.save_as_mainfile(filepath=str(target), compress=True, relative_remap=False)
     if result != {"FINISHED"}:
         raise RuntimeError(f"无法保存 {target.name}")
     (out / "shoulder_before.json").write_text(json.dumps(candidate, ensure_ascii=False),

@@ -249,20 +249,14 @@ def contours(head, p, skin, cap):
     slider(head, CHIN, chin, "轻抬颏底约 4.64 mm，沿颏下弧衰减到颈缝。")
 
 
-def set_preset(head, code, overrides=None):
-    values = dict(zip(CONTROLS, PRESETS[code], strict=True))
-    for name, value in (overrides or {}).items():
-        if name not in values or not 0 <= value <= 1:
-            raise ValueError((name, value))
-        values[name] = value
-    for name, value in values.items():
+def set_preset(head, code):
+    for name, value in zip(CONTROLS, PRESETS[code], strict=True):
         head[name] = value
     head.update_tag()
     bpy.context.view_layer.update()
-    return values
 
 
-def build(scene, parameters):
+def build(scene):
     scene.frame_set(21)
     head = scene.objects["Gunner.Head"]
     if (len(head.data.vertices) != 4626 or len(head.data.shape_keys.key_blocks) != 69
@@ -275,9 +269,4 @@ def build(scene, parameters):
     contours(head, p, skin, scene.objects["Yueyue · lid return"])
     nose(head, p)
     lips(head, p, skin)
-    code = parameters["preset"]
-    values = set_preset(head, code)
-    delta = np.linalg.norm(world_points(head) - p, axis=1)
-    return {"frame": 21, "preset": code, "controls": values,
-            "changed_vertices": int(np.count_nonzero(delta > .001)),
-            "max_mm": float(delta.max())}
+    set_preset(head, "C")

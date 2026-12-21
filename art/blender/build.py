@@ -54,7 +54,6 @@ def worker(name, folder, *files):
             or bpy.app.version != tuple(map(int, VERSION.split(".")))):
         raise RuntimeError(f"需要启用 Python 断言的 Blender {VERSION} 空白后台会话，当前 {bpy.app.version}")
     inputs = dict(zip(STAGES[name]["inputs"], map(Path, files), strict=True))
-    check_inputs(inputs)
     sys.path.insert(0, str(HERE))
     module, function = name.split(":")
     getattr(importlib.import_module(module), function)(inputs, Path(folder))
@@ -94,20 +93,17 @@ def main():
     command = [Path(blender).absolute(), "--background", "--factory-startup", "--disable-autoexec",
                "--python-exit-code", "1", "--python", Path(__file__).resolve(), "--"]
     out.mkdir(parents=True)
-    try:
-        for name in steps:
-            stage = STAGES[name]
-            print(f"{args.recipe} · {name}", flush=True)
-            files = [inputs[k] for k in stage["inputs"]]
-            result = subprocess.run([*command, name, out, *files], cwd=out)
-            if result.returncode:
-                raise RuntimeError(f"{name} 失败，Blender 退出码 {result.returncode}")
-            for filename in stage["outputs"]:
-                path = out / filename
-                if not path.is_file() or not path.stat().st_size:
-                    raise RuntimeError(f"{name} 未生成 {filename}")
-    finally:
-        check_inputs(inputs)
+    for name in steps:
+        stage = STAGES[name]
+        print(f"{args.recipe} · {name}", flush=True)
+        files = [inputs[k] for k in stage["inputs"]]
+        result = subprocess.run([*command, name, out, *files], cwd=out)
+        if result.returncode:
+            raise RuntimeError(f"{name} 失败，Blender 退出码 {result.returncode}")
+        for filename in stage["outputs"]:
+            path = out / filename
+            if not path.is_file() or not path.stat().st_size:
+                raise RuntimeError(f"{name} 未生成 {filename}")
     print(f"本地候选：{out}（仍需造型验收）")
 
 
