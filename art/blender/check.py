@@ -72,9 +72,27 @@ def literal(tree, name):
 
 def check_presets(trees):
     # This is the single text resource resolved from the modeling packages.
-    path = literal(trees["materials.recipe"], "PRESETS")
-    require(path == "design/presets.json", "materials.recipe: 请核对 presets.json 的相对路径")
+    recipe = trees["materials.recipe"]
+    path = literal(recipe, "PRESETS")
+    lookup = ast.parse("Path(__file__).resolve().parents[1] / PRESETS", mode="eval").body
+    require(path == "design/presets.json" and any(
+        ast.dump(n) == ast.dump(lookup) for n in ast.walk(recipe) if isinstance(n, ast.BinOp)
+    ), "materials.recipe: 请核对 presets.json 的相对路径")
     presets = read_json(Path("materials") / path)
+    shaders = {f.name: f.args for f in trees["materials.recipe.shaders"].body
+               if isinstance(f, ast.FunctionDef)}
+    for group, shader in (("cloth", "cloth"), ("notions", "jewel")):
+        args = shaders[shader]
+        # The library passes uv, gather and finish separately from the preset.
+        fields = {a.arg: d for a, d in zip(args.kwonlyargs, args.kw_defaults)
+                  if a.arg not in {"uv", "gather", "finish"}}
+        required = {key for key, default in fields.items() if default is None}
+        require(isinstance(presets[group], dict), f"presets.json: {group} 应为对象")
+        for name, values in presets[group].items():
+            require(isinstance(values, dict), f"presets.json: {group}/{name} 应为对象")
+            missing, extra = required - values.keys(), values.keys() - fields.keys()
+            require(not missing and not extra,
+                    f"presets.json {group}/{name}: 缺少 {sorted(missing)}，未知 {sorted(extra)}")
     sheets = literal(trees["materials.design.swatchbook"], "SHEETS")
     samples = {k for page in sheets for k in page}
     special = {"jacquard", "reverse", "twill / mineral", "duchesse / mineral"}
@@ -120,6 +138,18 @@ def check_catalog(trees):
     for key, module, field in (("crescent", "reed", "CRESCENT"), ("profile04", "voile", "HEAD_SHA"),
                                ("moonfall", "voile", "HAIR_SHA")):
         require(pins[key] == literal(trees[module], field), f"catalog.json: {key} 与 {module} 的基准不符")
+    # A valid prefix can still omit the actual fitting or the independent reopen.
+    knit = trees["lune.recipe.knit"]
+    depth = literal(knit, "DEPTH")
+    variants = {"air", "smoke", "ink"}
+    require(literal(knit, "DEFAULT_GRADE") == "veil"
+            and isinstance(depth, dict) and depth.keys() == variants | {"veil"},
+            "lune: 请核对四种厚度与默认 veil")
+    final_steps = {"reed-shoulder": "reed:verify", "iris-fit": "iris.fit:build",
+                   "lune": "lune.study:build"}
+    final_steps.update({f"lune-{grade}": f"lune.study:{grade}" for grade in variants})
+    for recipe, last in final_steps.items():
+        require(recipes.get(recipe) and recipes[recipe][-1] == last, f"{recipe}: 最后一步应为 {last}")
     used = set()
     for recipe, steps in recipes.items():
         require(steps, f"{recipe}: 缺少步骤")
@@ -133,6 +163,12 @@ def check_catalog(trees):
             entry = next((f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == name), None)
             require(entry and [a.arg for a in entry.args.args] == ["inputs", "out"],
                     f"{recipe}: 缺少入口 {step}(inputs, out)")
+            if module == "lune.study":
+                grade = "knit.DEFAULT_GRADE" if name == "build" else repr(name)
+                expected = ast.parse(f"_fit(inputs, out, {grade})", mode="eval").body
+                calls = [ast.dump(n) for n in ast.walk(entry) if isinstance(n, ast.Call)
+                         and isinstance(n.func, ast.Name) and n.func.id == "_fit"]
+                require(calls == [ast.dump(expected)], f"{step}: 试装厚度应为 {grade}")
             spec = stages[step]
             inputs = {ast.literal_eval(n.slice) for n in ast.walk(tree) if isinstance(n, ast.Subscript)
                       and isinstance(n.value, ast.Name) and n.value.id == "inputs"}
