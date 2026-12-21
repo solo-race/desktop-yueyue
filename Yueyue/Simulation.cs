@@ -63,7 +63,8 @@ public sealed partial class Simulation
         if (desk == workspace) return;
         bool grounded = OnFloor;
         desk = workspace;
-        if (grounded && activity != Held) feet.Y = desk.Floor;
+        if (activity == Held) feet = drag.UnclampedFeet;
+        else if (grounded) feet.Y = desk.Floor;
         feet = Constrain(feet);
         OnDeskChanged();
         if (activity is Falling or Sliding)

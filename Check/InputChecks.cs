@@ -10,8 +10,10 @@ static partial class Checks
         CompareRefreshRates();
         foreach (float size in new[] { 60f, 180f })
         {
+            DiagonalJitter(size);
             TapAndLift(size);
             ShakeAndCancel(size);
+            ResizeWhileHeld(size);
             SqueezeDuringFlight(size);
             foreach (var phase in new[] { Falling, Sliding, Landing }) CatchToss(size, phase);
         }
@@ -65,6 +67,23 @@ static partial class Checks
             t.Expect(index == reference.Length && t.State.Interactions == new Interactions(3, 3, 2, 1, ReleaseKind.Toss),
                 $"{hz} Hz 实际步数 {index} 或同刻移动、松手的处理次序错误");
         }
+    }
+
+    private static void DiagonalJitter(float size)
+    {
+        var t = new Trial(size: size);
+        var hand = t.Hand;
+        t.Send(Down, hand);
+        for (int i = 1; i <= 10; i++)
+        {
+            var at = TimeSpan.FromMilliseconds(8 * i);
+            var jitter = new Vector2((i % 2 == 0 ? -size : size) / 30);
+            t.Sim.Advance(at - t.Sim.Elapsed, [new Input(at, Move, hand + jitter)]);
+        }
+        t.Sim.Advance(TimeSpan.FromMilliseconds(4));
+        t.Send(Up, hand);
+        t.Expect(t.State.Interactions == new Interactions(1, 1, 1, 0, ReleaseKind.Tap) &&
+            t.State.Displeasure == 0, "轻点范围内的快速斜向抖动不应算作猛晃");
     }
 
     private static void TapAndLift(float size)
@@ -135,6 +154,25 @@ static partial class Checks
         t.Send(Down, t.Hand);
         t.Send(Up, new Vector2(2000, 1100));
         t.Expect(t.State.Activity != Held && t.State.Grounded && t.State.Feet.X < 840, "越界松手不应卡住或穿墙");
+    }
+
+    private static void ResizeWhileHeld(float size)
+    {
+        var t = new Trial(size: size);
+        var hand = t.Hand;
+        var feet = t.State.Feet;
+        t.Send(Down, hand);
+        foreach (float dx in new[] { 0, .03f * size })
+        {
+            t.Sim.SetWorkspace(new Workspace(0, 0, 300, 400));
+            t.Expect(t.State.Activity == Held && t.State.Feet.X < 300 && t.State.Grounded, "抓取中缩小工作区应约束位置");
+            if (dx != 0) t.Send(Move, hand + Vector2.UnitX * dx);
+            t.Sim.SetWorkspace(new Workspace(0, 0, 840, 500));
+            t.Expect(Vector2.Distance(t.State.Feet, feet + Vector2.UnitX * dx) < .001f, "工作区恢复后应立即回到当前抓点");
+        }
+        var before = t.State.Feet;
+        t.Send(Up, hand + Vector2.UnitX * (.03f * size));
+        t.Expect(t.State.Feet == before && t.State.Velocity == default, "恢复工作区后松手不应跳变或产生甩速");
     }
 
     private static void SqueezeDuringFlight(float size)

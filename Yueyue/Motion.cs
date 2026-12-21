@@ -6,12 +6,13 @@ namespace Yueyue;
 public sealed partial class Simulation
 {
     private const int LandingSteps = 14;
+    private const float TapRadius = .065f;
 
     // 只留本次抓取的统计量。距离、速度以身高为单位。
     private struct Drag
     {
         public TimeSpan Start, SampleTime;
-        public Vector2 Grip, Sample, Speed;
+        public Vector2 Grip, UnclampedFeet, Sample, Speed;
         public float Travel, FastTravel;
         public bool CanTap, Lifted, Rough;
     }
@@ -24,7 +25,7 @@ public sealed partial class Simulation
         {
             drag = new Drag
             {
-                Start = input.At, SampleTime = input.At, Sample = feet,
+                Start = input.At, SampleTime = input.At, Sample = feet, UnclampedFeet = feet,
                 Grip = input.Position - feet, CanTap = OnFloor && !Interrupted,
                 Lifted = desk.Floor - feet.Y > .07f * Size
             };
@@ -41,6 +42,7 @@ public sealed partial class Simulation
     private void FollowHand(Input input)
     {
         Vector2 next = input.Position - drag.Grip;
+        drag.UnclampedFeet = next;
         feet = Constrain(next);
         if (!drag.Lifted && desk.Floor - feet.Y > .07f * Size)
         {
@@ -50,7 +52,8 @@ public sealed partial class Simulation
 
         // 位置始终跟手；只在手势识别时过滤小范围抖动。松手仍须计入末段停顿。
         float distance = Vector2.Distance(next, drag.Sample) / Size;
-        if (distance < .045f && input.Kind == Pointer.Move) return;
+        float threshold = drag.Travel == 0 ? TapRadius : .045f;
+        if (distance < threshold && input.Kind == Pointer.Move) return;
         // 贴边仍能识别拖动，但超出边界的那段不能凭空变成甩速。
         var delta = (feet - Constrain(drag.Sample)) / Size;
         float seconds = (float)(input.At - drag.SampleTime).TotalSeconds;
@@ -79,7 +82,7 @@ public sealed partial class Simulation
         ReleaseKind kind = ReleaseKind.Place;
         drag.Lifted |= desk.Floor - feet.Y > .07f * Size;
         if (input.Kind == Pointer.Cancel) kind = ReleaseKind.Cancel;
-        else if (drag.CanTap && !drag.Lifted && drag.Travel < .065f && (input.At - drag.Start).TotalSeconds < .28)
+        else if (drag.CanTap && !drag.Lifted && drag.Travel < TapRadius && (input.At - drag.Start).TotalSeconds < .28)
         {
             kind = ReleaseKind.Tap;
             feet.Y = desk.Floor;
