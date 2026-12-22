@@ -3,7 +3,6 @@
 import ast
 from collections import Counter
 import hashlib
-from pathlib import Path
 import re
 
 import bpy
@@ -93,11 +92,12 @@ def manifest(scene):
     assert not any(d.library or d.is_missing for d in bpy.data.user_map())
     # A local append retains provenance in library_weak_reference (not a link).
     assert all(not lib.users_id for lib in bpy.data.libraries)
-    paths = Counter(Path(p) for p in bpy.utils.blend_paths(absolute=True, packed=False))
-    weak = Counter(Path(bpy.path.abspath(o.library_weak_reference.filepath))
+    # Compare stored strings: on Linux only blend_paths(absolute=True) rewrites D:/ to /d/.
+    paths = Counter(bpy.utils.blend_paths(absolute=False, packed=False))
+    weak = Counter(o.library_weak_reference.filepath
                    for o in bpy.data.user_map() if o.library_weak_reference)
-    weak.update(Path(bpy.path.abspath(lib.filepath)) for lib in bpy.data.libraries)
-    assert paths == weak
+    weak.update(lib.filepath for lib in bpy.data.libraries)
+    assert paths == weak, "未打包路径与本地追加来源不符"
     images = {}
     for i in bpy.data.images:
         if i.source == 'VIEWER':
