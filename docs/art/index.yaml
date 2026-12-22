@@ -8,6 +8,7 @@ commands:
   check: [python3, art/blender/check.py]
   help: [python3, art/blender/build.py, --help]
   build: [python3, art/blender/build.py, "<recipe>"]
+  reed_sprites: [python3, art/blender/sprites.py]
 materials:
   library: art/blender/materials/recipe/__init__.py
   presets: art/blender/materials/design/presets.json

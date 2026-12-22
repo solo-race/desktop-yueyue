@@ -47,13 +47,25 @@ def check_inputs(inputs):
             raise ValueError(f"{key} 基准 SHA-256 不符：实际 {digest}，需要 {PINS[key]}")
 
 
-def worker(name, folder, *files):
-    """Invoked by Blender, once in a fresh background process per stage."""
+def background_command(executable, script):
+    blender = shutil.which(executable)
+    if not blender:
+        raise FileNotFoundError(f"找不到 Blender {VERSION_LABEL}.x：{executable}，可用 --blender 指定")
+    return [Path(blender).absolute(), "--background", "--factory-startup", "--disable-autoexec",
+            "--python-exit-code", "1", "--python", Path(script).resolve(), "--"]
+
+
+def require_background():
     import bpy
 
     if (not __debug__ or not bpy.app.background or bpy.data.filepath
             or bpy.app.version[:len(VERSION)] != VERSION):
         raise RuntimeError(f"需要启用 Python 断言的 Blender {VERSION_LABEL}.x 空白后台会话，当前 {bpy.app.version}")
+
+
+def worker(name, folder, *files):
+    """Invoked by Blender, once in a fresh background process per stage."""
+    require_background()
     inputs = dict(zip(STAGES[name]["inputs"], map(Path, files), strict=True))
     sys.path.insert(0, str(HERE))
     module, function = name.split(":")
@@ -88,11 +100,7 @@ def main():
     if (out.is_relative_to(args.inputs.resolve())
             or out.is_relative_to(PROJECT) and not out.is_relative_to(LOCAL / "output")):
         raise ValueError("输出不能放进输入目录；仓库内请使用 local/output 下的新目录")
-    blender = shutil.which(args.blender)
-    if not blender:
-        raise FileNotFoundError(f"找不到 Blender {VERSION_LABEL}.x：{args.blender}，可用 --blender 指定")
-    command = [Path(blender).absolute(), "--background", "--factory-startup", "--disable-autoexec",
-               "--python-exit-code", "1", "--python", Path(__file__).resolve(), "--"]
+    command = background_command(args.blender, __file__)
     out.mkdir(parents=True)
     for name in steps:
         stage = STAGES[name]

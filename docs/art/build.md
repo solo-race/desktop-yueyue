@@ -34,3 +34,15 @@ python3 art/blender/build.py reed-shoulder --out local/output/reed-ubuntu
 Cove 中本地追加的对象会保留来源路径（可能含 Windows 盘符），不需要在 Ubuntu 上重建这些目录。配方按文件中保存的路径及出现次数核对来源，仍拒绝缺失数据、实际链接的对象、额外外链及未打包贴图。
 
 成功时第二个后台进程会重开 `Crescent-Arc-Reed-Shoulder.blend`，比对保存前签名并写出 `check.json`。可核对其中的 `sha256` 与本次输出、颈缝误差、眨眼、发束扫掠及 117 组避肩采样；采样姿态不写回文件。这个摘要标识本次候选，不替代清单中已选版本的哈希或人工造型验收。
+
+## 导出 Reed 桌宠表情
+
+上一步成功后，在仓库根执行：
+
+```sh
+python3 art/blender/sprites.py --candidate local/output/reed-ubuntu --out local/output/reed-sprites
+```
+
+[导出器](../../art/blender/sprites.py)默认使用上述两个目录，也接受 `--blender 可执行文件`。它将候选文件的 SHA-256 与同目录的 `check.json` 核对，匹配后用第 21 帧的正面正交相机，在内存中采样已检查过的眨眼和视线，不保存场景。输出必须是 `local/output/` 下、候选目录以外的新目录。失败时不得使用残留文件。
+
+四张私有 PNG 均为 432 × 576、8 位 RGBA，共用同一构图，脚底中心约在 (216, 537)（左上角为原点）。`open.png` 平视，`blink.png` 闭眼，`left.png` 和 `right.png` 按屏幕左右命名。仅在本机使用这些图片，不提交、分发模型或贴图；桌面运行不需要 Blender 或 Python。
