@@ -133,6 +133,33 @@ function expressions(frame) {
     `眼神方向或眨眼不符：${JSON.stringify(frame.pose.travel)}`);
 }
 
+// 侧身交接时，近侧手掌位于深色裙面上。按原图坐标测肤色区域的水平中心，
+// 避免把裁幅、桌面位移或远侧的手也算进去。
+function palm(index) {
+    const {crop: [x, y, width]} = renderer.atlas.poses[index];
+    const data = renderer.atlas.image(index, '').get_data();
+    let n = 0;
+    let sum = 0;
+    for (let v = 270; v < 334; v++) {
+        for (let u = 170; u < 262; u++) {
+            const i = ((v - y) * width + u - x) * 4;
+            if (data[i] > 145 && data[i] - data[i + 2] > 17 && data[i + 3] > 240) {
+                sum += u;
+                n++;
+            }
+        }
+    }
+    require(n > 200, `侧身手掌不可见：${index}`);
+    return sum / n;
+}
+
+// 起步最后一拍和收步第一拍要接住几乎静止的过脚姿势。
+for (const sign of [-1, 1]) {
+    const {Lift, PlantLeft, PlantRight} = renderer.atlas.clips[sign];
+    for (const [a, b] of [Lift.slice(-2), PlantLeft, PlantRight])
+        require(Math.abs(palm(a) - palm(b)) < 2, `起收步手掌突跳：${a} → ${b}`);
+}
+
 // 滚过前脚掌时更换受力点，只有同一只脚上的同一材料点才应固定在桌面上。
 const stridePhases = renderer.atlas.clips.StrideTicks.map(tick => tick / (72 * 24));
 function stridePhase(direction, index) {

@@ -63,6 +63,8 @@ gjs -m Desktop/tests/render.js local/output/ubuntu-motion local/output/ubuntu-mo
 
 最后的预览目录可省略；指定时必须用新目录。测试用未压缩目录内的模拟进程在负数、非整数原点回放双向行程及抓放，检查支撑点、鞋底、手动打断后的着地、坐下和起身，并在 1×、2× 像素密度下绘制各姿态，核对眼神、眨眼、命中透明度和模拟边界。对照 `TurnOut-1-0.5@2x.png`、`Stride--1-0.25@2x.png`、`Stride--1-0.75@2x.png` 和 `Seated-32@2x.png` 看摆臂、衣发与鞋袜。这些是离屏回帧，不是桌面截图。
 
+测试还会在左右两侧的起步和两种收步处检查近侧手掌。过脚时前后两张原图的手掌中心横移应小于 2 个图像像素（约 0.94 个桌面逻辑像素）。若旧图在此处报错，请按当前配方重新导出到新目录，不要修改图号或混用两批图片。
+
 ### 连续动作预览
 
 如需逐帧看转身和步态，再准备 PangoCairo、中文字体、GStreamer 1.0 的 `gst-launch-1.0`、`rawvideoparse`、`videoconvert`、`x264enc` 和 `mp4mux`。从仓库根执行：

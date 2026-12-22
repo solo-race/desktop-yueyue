@@ -31,7 +31,8 @@ class Gesture:
             entering = clip == 'Lift'
             self.weight = ease(0, 1, phase if entering else 1 - phase)
             self.cycle = pi if clip == 'PlantRight' else 0.
-            self.cycle += (-.46 if entering else .72) * sin(pi*phase)
+            sway = sin(pi*phase) * sin(.5*pi*(1 - phase if entering else phase))
+            self.cycle += (-.25 if entering else .46) * sway
 
         a, w = self.cycle, self.weight
         # The chin leads the sternum, which in turn leads the hips. Reduce
