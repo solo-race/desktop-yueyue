@@ -1,4 +1,4 @@
-import {Atlas} from './atlas.js';
+import {Atlas, CYCLE} from './atlas.js';
 import {drawTail} from './tail.js';
 
 // 父节点固定在整数逻辑像素；纹理、尾根和拾取共享同一套亚像素坐标。
@@ -17,17 +17,22 @@ function sample({clips, poses}, {sit, travel: {clip, direction, phase}}) {
     if (clip !== 'Stride')
         return [track[Math.round(phase * (track.length - 1))], 0];
 
-    const tick = phase * track.length;
-    let n = Math.round(tick);
+    // 起停阶段的整帧间距不相等。最后一张之后的邻点是下一圈的第 0 张。
+    const ticks = clips.StrideTicks;
+    const tick = phase * CYCLE;
+    let n = 0;
+    while (n < ticks.length && tick >= (ticks[n] + (ticks[n + 1] ?? CYCLE)) / 2)
+        n++;
     // 挪动后下一步不一定踩在整拍上。双支撑边界只取双脚落地的一侧；
     // 用姿态而不是 contact 判定，按住时接触为 None，但身体应保持不变。
     const both = (phase >= .2 && phase <= .3) || (phase >= .7 && phase <= .8);
     if (both && poses[track[n]].soles.some(sole => sole[2] > 0))
-        n += Math.sign(tick - n);
+        n += Math.sign(tick - ticks[n]);
 
     // 支撑脚在原图里相对身体向后退。补足选图造成的位移差值，
     // 再回绕索引，避免过零时跳一整步。不改变模拟位置或下一帧的相位。
-    return [track[n % track.length], direction * (n / track.length - phase) * STRIDE];
+    const distance = (ticks[n] ?? CYCLE) / CYCLE;
+    return [track[n % track.length], direction * (distance - phase) * STRIDE];
 }
 
 function expression({blink, eyes, attentive}) {

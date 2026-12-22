@@ -134,14 +134,18 @@ function expressions(frame) {
 }
 
 // 滚过前脚掌时更换受力点，只有同一只脚上的同一材料点才应固定在桌面上。
+const stridePhases = renderer.atlas.clips.StrideTicks.map(tick => tick / (72 * 24));
+function stridePhase(direction, index) {
+    return stridePhases[renderer.atlas.clips[direction].Stride.indexOf(index)];
+}
+
 const last = [null, null];
 let locks = 0;
 let drift = 0;
 function support(frame, image) {
     const {clip, direction} = frame.pose.travel;
     const {crop, soles} = renderer.atlas.poses[image.index];
-    const track = renderer.atlas.clips[direction].Stride;
-    const phase = track.indexOf(image.index) / track.length;
+    const phase = clip === 'Stride' ? stridePhase(direction, image.index) : 0;
     for (const [i, [x, y, lift]] of soles.entries()) {
         const loaded = frame.contact === 'Both' || frame.contact === ['Left', 'Right'][i];
         require((lift === 0) === loaded, `支撑脚不符：${frame.step} / ${image.index}`);
@@ -195,11 +199,12 @@ for (const dx of [17, 18.9]) {
         const image = renderer.prepare(f);
         support(f, image);
         const {phase, direction} = f.pose.travel;
-        const track = renderer.atlas.clips[direction].Stride;
-        if (!between && track[Math.round(phase * track.length) % track.length] !== image.index) {
+        const distance = p => Math.abs(p - phase);
+        if (!between && f.contact === 'Both' &&
+            distance(stridePhase(direction, image.index)) > Math.min(...stridePhases.map(distance)) + 1e-8) {
             between = true;
             const press = replay(root, desk, [...move, ...ticks.slice(0, i), [0, 'Down', f.feet.x, 600]]).at(-1);
-            require(f.contact === 'Both' && press.activity === 'Held' && press.contact === 'None' &&
+            require(press.activity === 'Held' && press.contact === 'None' &&
                 renderer.prepare(press).index === image.index, '在换脚边界按下时画面跳变');
         }
     }
@@ -224,6 +229,7 @@ for (const activity of ['Turning', 'Walking', 'Seated']) {
 const seen = new Set();
 const down = new Set();
 const up = new Set();
+let previousStride = null;
 for (const frame of journey) {
     const {activity, progress, pose: {travel: {clip, direction}}} = frame;
     const image = renderer.prepare(frame);
@@ -231,6 +237,18 @@ for (const frame of journey) {
         last.fill(null);
     else
         support(frame, image);
+    // 匀加减速时脚底锁住还不够：肩部也要逐拍前进，直到下一段收步。
+    // 只对未被手动挪动的完整行程要求每拍都有精确的位移样本。
+    if (clip === 'Stride' || previousStride) {
+        const {crop, shoulders} = renderer.atlas.poses[image.index];
+        const shoulder = image.left + image.x + (shoulders[0] - crop[0]) * image.sx;
+        const correction = image.left + image.x + (216 - crop[0]) * image.sx - frame.feet.x;
+        require(Math.abs(correction) < .001, `起步或刹停缺少对应姿态：${frame.step}`);
+        if (previousStride)
+            require(direction * (shoulder - previousStride.shoulder) > 0 && image.index !== previousStride.index,
+                `肩部停顿或倒退：${frame.step}`);
+        previousStride = clip === 'Stride' ? {shoulder, index: image.index} : null;
+    }
     if (activity === 'SittingDown' || activity === 'StandingUp') {
         const expected = Math.round(32 * (activity === 'SittingDown' ? progress : 1 - progress));
         require(image.index === expected, '屈膝或起身进度不符');
@@ -239,7 +257,7 @@ for (const frame of journey) {
     if (seen.has(image.index))
         continue;
     seen.add(image.index);
-    const phase = clip === 'Stride' ? Math.round(progress * 72) / 72 : progress;
+    const phase = clip === 'Stride' ? stridePhase(direction, image.index) : progress;
     const name = [0, 8, 16, 24, 32].includes(image.index) ? `${activity}-${image.index}` :
         clip !== 'Front' && [0, .25, .5, .75].includes(phase) && `${clip}-${direction}-${phase}`;
     for (const scale of [1, 2])

@@ -28,13 +28,13 @@ def verify(sprites):
     # another take must not make it into a complete, but mismatched, sequence.
     manifest = json.loads(regular(sprites / "motion.json").read_bytes())
     clips = manifest["clips"]
-    if (set(manifest) != {"clips", "poses"} or set(clips) != {"Front", "-1", "1"}
+    if (set(manifest) != {"clips", "poses"} or set(clips) != {"Front", "StrideTicks", "-1", "1"}
             or any(set(clips[side]) != {"TurnIn", "TurnOut", "Lift", "Stride", "PlantLeft", "PlantRight"}
                    for side in ("-1", "1"))):
         raise ValueError("动作清单或片段不符")
     poses = manifest["poses"]
-    if len(poses) != 425:
-        raise ValueError("需要 425 组完整动作")
+    if len(poses) != 491:
+        raise ValueError("需要 491 组完整动作")
     with regular(sprites / "progress.jsonl").open(encoding="utf-8") as f:
         json.loads(f.readline())  # The recipe fingerprint is for Blender reuse only.
         for i, pose in enumerate(poses):

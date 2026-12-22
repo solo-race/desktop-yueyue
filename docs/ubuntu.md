@@ -14,7 +14,7 @@ python3 art/blender/sprites.py --candidate local/output/reed-ubuntu \
 python3 Desktop/package.py --sprites local/output/reed-motion --unpacked --out local/output/ubuntu-motion
 ```
 
-动作烘焙在 CPU 上可能需要数小时。中断时按[导出说明](art/build.md#导出-reed--lune-桌宠姿态)用 `--reuse` 续算到新目录。只有最终生成 `motion.json`，且 425 组坐标与 2,125 张 PNG 均与导出记录一致，才可构建。不要混用早期的站姿表情图。
+动作烘焙在 CPU 上可能需要数小时。中断时按[导出说明](art/build.md#导出-reed--lune-桌宠姿态)用 `--reuse` 续算到新目录。只有最终生成 `motion.json`，且 491 组坐标与 2,455 张 PNG 均与导出记录一致，才可构建。不要混用早期的站姿表情图。
 
 上面的 `--unpacked` 生成可离屏测试的扩展目录，不创建 ZIP。构建过程编译 C#，离线解码裁切姿态并验证实际回帧。仅保留扩展脚本和元数据、四个 .NET 运行文件、`sprites/motion.json` 和 `sprites/pixels.rgba`。扩展只读映射像素文件，不在 Shell 内解码 PNG 或加载 GTK，也不需要 Blender、模型、Python 或仓库。目录和压缩包均含私有贴图，留在 `local/output/`，不要上传。扩展运行时不要修改或截短所映射的文件。
 
@@ -42,7 +42,7 @@ gnome-extensions uninstall yueyue@desktop.local
 
 GJS 用本机 `/usr/bin/dotnet` 启动[桌面模拟进程](desktop-protocol.md)。时间来自宿主单调时钟；至多一帧在途，拖动采样拥挤时优先丢弃旧移动点，暂停后取消旧手势、不追赶暂停时间。管道只传工作区与本次输入，不保存指针轨迹。
 
-画面来自[本地 Reed 候选与 Lune 鞋袜](art/build.md)，不是实时 3D。模拟按 60 Hz 固定步推进；宿主约每 33 ms 请求一次，按 `pose.travel` 选取完整身体，不计渲染帧数。正面从站立到坐下共 33 档，左右各自转至 75°，换重心起步，一圈 72 张走两步，按支撑脚收步后转回。手腕、裙摆、鬓发和长发有不同的跟随延迟，均来自离线变形。每种姿态均可平视、半闭、闭眼或看向屏幕左、右，不镜像。
+画面来自[本地 Reed 候选与 Lune 鞋袜](art/build.md)，不是实时 3D。模拟按 60 Hz 固定步推进；宿主约每 33 ms 请求一次，按 `pose.travel` 选取完整身体，不计渲染帧数。正面从站立到坐下共 33 档，左右各自转至 75°，换重心起步，匀速时一圈 72 拍走两步，按支撑脚收步后转回。每个方向另有 33 个起停姿态，按 `StrideTicks` 中的实际位移取样，避免脚停稳了、上身却顿一下再跳走。手腕、裙摆、鬓发和长发有不同的跟随延迟，均来自离线变形。每种姿态均可平视、半闭、闭眼或看向屏幕左、右，不镜像。
 
 鞋底锚点 `(216,537)`，原图站高 510 像素对应 240 个桌面逻辑像素。一个完整步态周期移动约 117.326 逻辑像素。挪动后若步态落在两张图之间，先匹配落地的脚，再选最近的姿态。绘制时补偿选帧的位移差及父节点的整数坐标取整，不改变模拟位置。
 

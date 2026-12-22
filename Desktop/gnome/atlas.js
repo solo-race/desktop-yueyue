@@ -2,6 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 export const EYES = ['half', 'blink', 'left', 'right'];
+export const CYCLE = 72 * 24; // 每个匀速拍分为 24 份，记录累计位移。
 const PATCH = 128 * 80 * 4;
 
 function regular(path) {
@@ -22,15 +23,20 @@ function checkClips(clips) {
             throw new Error('动作帧序列或连接点不符');
     };
     check(clips.Front, run(33));
+    const ticks = Array.from({length: 72}, (_, i) => i * 24);
+    for (let i = 1; i < 12; i++)
+        ticks.push(i * i, CYCLE / 2 - i * i, CYCLE - i * i);
+    ticks.sort((a, b) => a - b);
+    check(clips.StrideTicks, ticks);
     for (const sign of [-1, 1]) {
         const track = clips[sign];
         check(track.TurnOut, [0, ...run(40)]);
         const side = next - 1;
         check(track.Lift, [side, ...run(11), next]);
-        const stride = run(72);
+        const stride = run(ticks.length);
         check(track.Stride, stride);
         check(track.PlantLeft, [stride[0], ...run(17), side]);
-        check(track.PlantRight, [stride[36], ...run(17), side]);
+        check(track.PlantRight, [stride[ticks.indexOf(CYCLE / 2)], ...run(17), side]);
         check(track.TurnIn, [side, ...run(39), 0]);
     }
     return next;
