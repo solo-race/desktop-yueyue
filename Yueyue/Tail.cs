@@ -19,7 +19,8 @@ public sealed partial class Simulation
         float wag = MathF.Sin(step % 72 * (MathF.Tau / 72));
         float side = -facing;
         // 转身时从背后绕过，而不是把尾尖翻过头顶或突然镜像。
-        if (activity == Turning) side *= MathF.Abs(MathF.Cos(Progress * MathF.PI));
+        if (activity == Turning && clip == TravelClip.TurnOut && reversing)
+            side *= MathF.Abs(MathF.Cos(Progress * MathF.PI));
 
         float tilt = .055f * breath;
         float hook = Attentive && !Interrupted ? -3.45f : 0;
@@ -35,7 +36,8 @@ public sealed partial class Simulation
             case Grumpy: tilt += .13f; break;
             case Drowsy: tilt *= .25f; break;
         }
-        if (activity == Walking) tilt += .15f * MathF.Sin(MathF.Tau * gait);
+        if (activity == Walking && clip == TravelClip.Stride)
+            tilt += .15f * MathF.Sin(MathF.Tau * gait) + .045f * MathF.Sin(2 * MathF.Tau * gait);
         if (activity == Landing) hook = -2.5f * MathF.Sin(MathF.PI * Progress);
         var lag = step == 0 ? Vector2.Zero :
             Vector2.Clamp((previousFeet - feet) / Size * 6, new(-.7f), new(.7f));

@@ -70,6 +70,7 @@ public sealed partial class Simulation
         Vector2 gaze = Attentive
             ? Vector2.Clamp((focus - eyeOrigin) / Size, -Vector2.One, Vector2.One)
             : activity == Looking ? new(.8f * MathF.Sin(Progress * MathF.Tau), -.2f)
+            : activity == Turning && clip == TravelClip.TurnOut ? new(direction * .55f, 0)
             : new(facing * (activity == Walking ? .45f : .08f), 0);
         eyes = Vector2.Lerp(eyes, gaze, .45f);
         head = Vector2.Lerp(head, gaze, .12f);
@@ -87,6 +88,8 @@ public sealed partial class Simulation
     private Pose CurrentPose()
     {
         float blink = MathF.Max(0, 1 - MathF.Abs(step % 229 - 170) / 5f);
-        return new(Mood, Attentive, eyes, head, Mood == Drowsy ? .55f + .45f * blink : blink, CurrentTail());
+        Travel travel = activity is Walking or Turning ? new(clip, direction, Progress) : default;
+        return new(Mood, Attentive, eyes, head, Mood == Drowsy ? .55f + .45f * blink : blink,
+            CurrentTail(), travel);
     }
 }

@@ -9,9 +9,12 @@ static partial class Checks
     public static void BehaviorAndStability()
     {
         FreeTime();
+        TravelAndSupport();
+        PauseTravel();
+        DisplacedTravel();
         foreach (var reason in new[] { Reason.Resume, Reason.Relocated, Reason.PassedTarget, Reason.WorkspaceChanged })
             InterruptWalk(reason);
-        Console.WriteLine("通过：自主步态与休息、窄桌面、原地续走及放弃失效目标");
+        Console.WriteLine("通过：双向转身、支撑脚与位移、收步、休息、窄桌面、中断续走及放弃失效目标");
         Attention();
         MoodAndTail();
         TailMotion();
@@ -43,10 +46,11 @@ static partial class Checks
                 proud |= f.Pose.Expression == Proud;
                 drowsy |= f.Pose.Expression == Drowsy;
                 wide.Expect(f.Grounded && f.Contact != Contact.None, "自主活动不应离地");
-                if (last.Activity == Walking && f.Activity != Walking)
+                if (last.Plan.Intent == Intent.Walk && f.Plan.Intent != Intent.Walk)
                     wide.Expect(f.Plan.Reason == Reason.Arrived && f.Feet.X == last.Plan.TargetX
-                        && f.Velocity == default && f.Contact == Contact.Both, "未停稳便宣布到达");
-                else if (f.Activity != Walking)
+                        && last.Pose.Travel.Clip == TravelClip.TurnIn
+                        && f.Velocity == default && f.Contact == Contact.Both, "未收步并转回正面便宣布到达");
+                if (last.Pose.Travel.Clip != TravelClip.Stride)
                     wide.Expect(f.Feet == last.Feet, "原地动作脚底漂移");
                 last = f;
             });
@@ -67,8 +71,9 @@ static partial class Checks
     private static void InterruptWalk(Reason expected)
     {
         var t = new Trial();
-        t.Until(f => f.Activity == Walking && MathF.Abs(f.Plan.TargetX!.Value - f.Feet.X) is > 45 and < 69,
+        t.Until(f => f.Pose.Travel.Clip == TravelClip.Stride && MathF.Abs(f.Plan.TargetX!.Value - f.Feet.X) is > 45 and < 69,
             60 * Simulation.Hz, "没有找到即将走完的散步");
+        var stride = t.State.Pose.Travel;
         var goal = t.State.Plan;
         var hand = t.Hand;
         float distance = expected switch { Reason.Relocated => -200, Reason.PassedTarget => 82, _ => 0 };
@@ -83,7 +88,8 @@ static partial class Checks
         t.Expect(t.State.Plan.Reason == expected, $"中断后应为 {expected}");
         if (expected == Reason.Resume)
         {
-            t.Expect(t.State.Plan.TargetX == goal.TargetX, "续走更换了目标");
+            t.Expect(t.State.Plan.TargetX == goal.TargetX && t.State.Pose.Travel == stride,
+                "原处续走更换了目标或步态");
             t.Until(f => f.Plan.Reason == Reason.Arrived, 240, "续走未到达");
             t.Expect(t.State.Pose.Expression != Proud, "中断过的散步不应得意");
         }
@@ -225,7 +231,7 @@ static partial class Checks
         turn.Until(f => f.Activity == Turning, 120 * Simulation.Hz, "未出现转身");
         var before = turn.State.Pose.Tail;
         bool behind = false;
-        turn.Steps(22, f =>
+        turn.Steps(40, f =>
         {
             var now = f.Pose.Tail;
             behind |= MathF.Abs(now.Heart.X - now.Root.X) < 5;
@@ -283,6 +289,6 @@ static partial class Checks
         long steps = t.State.Step - start;
         t.Expect(steps == seconds * Simulation.Hz, "长时间步数错误");
         t.Expect(bytes < 128 * 1024, $"长时间模拟疑似累积记录，分配 {bytes} 字节");
-        Console.WriteLine($"通过：工作区缩放与稳定性，模拟 {steps} 步，用时 {watch.ElapsedMilliseconds} ms");
+        Console.WriteLine($"通过：工作区缩放与稳定性，模拟 {steps} 步，分配 {bytes} 字节，用时 {watch.ElapsedMilliseconds} ms");
     }
 }

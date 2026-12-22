@@ -1,47 +1,66 @@
+using System.Numerics;
 using static Yueyue.Activity;
+using static Yueyue.TravelClip;
 
 namespace Yueyue;
 
 public sealed partial class Simulation
 {
-    private float walkStart, cycles;
+    // 一个完整的左右步周期相对支撑面前进的身高倍数。起停各用 12 步匀加减速。
+    private const float StrideLength = .48885924f;
+    private const int StrideTicks = 72, RampTicks = 12, TurnTicks = 40;
+    private TravelClip clip;
+    private int direction;
+    private bool reversing;
+    private float walkStart, startPhase, gait;
     private float pickupX;
-    private (Activity Activity, int Age, int Duration) paused;
+    private (Activity Activity, int Age, int Duration, Vector2 Velocity) paused;
 
     private void PauseGoal()
     {
         pickupX = feet.X;
-        paused = (activity, age, duration);
+        paused = (activity, age, duration, velocity);
     }
 
     private void ResumeAfterDrop()
     {
         velocity = default;
+        bool tap = interactions.LastRelease == ReleaseKind.Tap;
         if (plan.TargetX is null && paused.Activity is Walking or Turning)
             Stand(Reason.WorkspaceChanged);
         else if (plan.TargetX is null && activity != Landing && MathF.Abs(feet.X - pickupX) < .08f * Size &&
-            (interactions.LastRelease == ReleaseKind.Tap || displeasure == 0))
-            (activity, age, duration) = paused;
-        else if (displeasure > .3f) Stand(Reason.Upset);
+            (tap || displeasure == 0))
+            (activity, age, duration, velocity) = paused;
+        else if (!tap && displeasure > .3f) Stand(Reason.Upset);
         else if (plan.TargetX is float target)
         {
             // 以拎起前的方向判断是否已越过终点，不追着刚刚经过的位置折返。
             float delta = target - feet.X;
-            if (MathF.Abs(feet.X - pickupX) > 1.1f * Size || MathF.Abs(delta) > 2.7f * Size)
+            if ((tap || MathF.Abs(feet.X - pickupX) < .0001f * Size) && pickupX >= MinX && pickupX <= MaxX)
+            {
+                // 轻点的抖动不应换脚。原处放回时连同未完成的转身、收步一起恢复。
+                feet.X = pickupX;
+                (activity, age, duration, velocity) = paused;
+                plan = plan with { Reason = Reason.Resume };
+            }
+            else if (MathF.Abs(feet.X - pickupX) > 1.1f * Size || MathF.Abs(delta) > 2.7f * Size)
                 Stand(Reason.Relocated);
-            else if ((target - pickupX) * delta <= 0) Stand(Reason.PassedTarget);
-            else if (MathF.Abs(delta) < .08f * Size) Stand(Reason.Released);
-            else Aim(target, Reason.Resume);
+            else if (target != pickupX && direction * delta <= 0) Stand(Reason.PassedTarget);
+            else if (target == pickupX || MathF.Abs(delta) < .08f * Size) Stand(Reason.Released);
+            else
+            {
+                plan = plan with { Reason = Reason.Resume };
+                facing = direction;
+                BeginStride(replanted: true);
+            }
         }
         else Stand(Reason.Released);
     }
 
-    private void OnDeskChanged()
+    private void OnDeskChanged(bool displaced)
     {
         if (plan.TargetX is not float target) return;
-        if (target >= MinX && target <= MaxX &&
-            (activity != Turning || MathF.Abs(target - feet.X) >= .08f * Size) &&
-            (activity != Walking || (walkStart >= MinX && walkStart <= MaxX))) return;
+        if (target >= MinX && target <= MaxX && (Interrupted || !displaced)) return;
 
         if (Interrupted) plan = new(Intent.Idle, Reason.WorkspaceChanged);
         else Stand(Reason.WorkspaceChanged);
@@ -49,18 +68,16 @@ public sealed partial class Simulation
 
     private void TickAutonomy()
     {
-        if (activity == Walking)
+        if (activity is Walking or Turning)
         {
-            Walk();
+            TickTravel();
             return;
         }
         if (activity == Seated) fatigue = MathF.Max(0, fatigue - Dt * .17f);
-        if (activity == Turning && age == duration / 2) facing = -facing;
         if (age < duration) return;
 
         switch (activity)
         {
-            case Turning: BeginStride(); break;
             case SittingDown: Begin(Seated, random.Next(5 * Hz, 10 * Hz)); break;
             case Seated: Begin(StandingUp, 32); break;
             case StandingUp: Stand(Reason.Rested); break;
@@ -89,13 +106,23 @@ public sealed partial class Simulation
         // 给两侧留些余量。连一个短步都迈不开时，不在边界间反复转身。
         float left = (feet.X - MinX) / Size - .12f;
         float right = (MaxX - feet.X) / Size - .12f;
-        const float minWalk = .65f;
+        const float minWalk = 3 * StrideLength / 2;
         if ((sulking || choice < .62f) && MathF.Max(left, right) >= minWalk)
         {
             bool goLeft = right < minWalk || (left >= minWalk && random.Next(2) == 0);
             float room = MathF.Min(2.6f, goLeft ? left : right);
-            float distance = minWalk + random.NextSingle() * (room - minWalk);
-            Aim(feet.X + (goLeft ? -distance : distance) * Size, sulking ? Reason.Upset : Reason.Wander);
+            int steps = random.Next(3, (int)(room * 2 / StrideLength) + 1);
+            direction = goLeft ? -1 : 1;
+            // 极远原点下单精度可能连起步的最小位移也表示不了，不能原地踏步。
+            if (feet.X + direction * Size * StrideLength / (2 * StrideTicks * RampTicks) == feet.X)
+            {
+                Stand(Reason.Pause);
+                return;
+            }
+            reversing = direction != facing;
+            float target = feet.X + direction * steps * (StrideLength / 2) * Size;
+            plan = new(Intent.Walk, sulking ? Reason.Upset : Reason.Wander, target);
+            StartTravel(TurnOut, TurnTicks);
         }
         else if (choice < .84f)
         {
@@ -105,35 +132,90 @@ public sealed partial class Simulation
         else Stand(Reason.Pause);
     }
 
-    private void Aim(float x, Reason reason)
+    private void StartTravel(TravelClip next, int ticks)
     {
-        plan = new(Intent.Walk, reason, x);
-        if ((x - feet.X) * facing < 0) Begin(Turning, 22);
-        else BeginStride();
+        clip = next;
+        Begin(next is TurnOut or TurnIn ? Turning : Walking, ticks);
     }
 
-    private void BeginStride()
+    private void TickTravel()
+    {
+        if (clip == Stride)
+        {
+            Walk();
+            return;
+        }
+        if (clip == TurnOut && age == duration / 2) facing = direction;
+        if (age < duration) return;
+
+        switch (clip)
+        {
+            case TurnOut: StartTravel(Lift, 12); break;
+            case Lift: BeginStride(); break;
+            case PlantLeft or PlantRight: StartTravel(TurnIn, TurnTicks); break;
+            case TurnIn:
+                if (plan.Reason == Reason.Wander && random.Next(3) == 0) Celebrate();
+                Stand(Reason.Arrived);
+                break;
+        }
+    }
+
+    private void BeginStride(bool replanted = false)
     {
         walkStart = feet.X;
-        float distance = MathF.Abs(plan.TargetX!.Value - walkStart) / Size;
-        gait = 0;
-        cycles = MathF.Max(1, MathF.Round(distance / .34f)) / 2;
-        Begin(Walking, Math.Max(26, (int)(distance * Hz * 1.25f)));
+        float cycles = MathF.Abs(plan.TargetX!.Value - walkStart) / (Size * StrideLength);
+        startPhase = 0;
+        if (replanted)
+        {
+            // 异地落脚只在此时重选相位：尽量贴近被拎起时的脚步，且余程正好走到过脚位。
+            // 不把手拖过的路程算进步数，也不靠改变步幅去凑终点。
+            float previous = clip == Stride ? gait : 0;
+            startPhase = MathF.Round((previous + cycles) * 2) / 2 - cycles;
+            startPhase -= MathF.Floor(startPhase);
+        }
+        gait = startPhase;
+        StartTravel(Stride, (int)MathF.Round(cycles * StrideTicks) + RampTicks);
     }
 
     private void Walk()
     {
-        // 用同一条缓入缓出曲线驱动位移和脚步，终点落在双脚接触的半周期处。
-        float t = (float)age / duration;
-        float eased = t * t * (3 - 2 * t);
+        // 匀速段每周期 72 步；积分速度求出位置，再由实际位移定相位。
+        int cruise = duration - RampTicks;
+        int ramp = Math.Min(age, duration - age);
+        float progress = age - RampTicks / 2f;
+        if (ramp < RampTicks)
+        {
+            float travelled = ramp * ramp / (2f * RampTicks);
+            progress = age == ramp ? travelled : cruise - travelled;
+        }
         float target = plan.TargetX!.Value;
-        float x = float.Lerp(walkStart, target, eased);
+        float x = age == duration ? target : walkStart + (target - walkStart) * (progress / cruise);
         fatigue = MathF.Min(1, fatigue + MathF.Abs(x - feet.X) / Size * .14f);
         feet.X = x;
-        velocity.X = (target - walkStart) * (6 * t * (1 - t) * Hz / duration);
-        gait = cycles * eased % 1;
+        velocity.X = (target - walkStart) * (Hz / (float)cruise) * MathF.Min(1, ramp / (float)RampTicks);
+        gait = (startPhase + MathF.Abs(x - walkStart) / (Size * StrideLength)) % 1;
         if (age < duration) return;
-        if (plan.Reason == Reason.Wander && random.Next(3) == 0) Celebrate();
-        Stand(Reason.Arrived);
+        StartTravel(gait is > .25f and < .75f ? PlantRight : PlantLeft, 18);
+    }
+
+    private Contact Support
+    {
+        get
+        {
+            if (!OnFloor || activity == Held) return Contact.None;
+            if (activity == Turning)
+            {
+                if (age == 0 || age == duration / 2) return Contact.Both;
+                int firstFree = clip == TurnOut ? direction : -direction;
+                int free = age < duration / 2 ? firstFree : -firstFree;
+                return free > 0 ? Contact.Right : Contact.Left;
+            }
+            if (activity != Walking) return Contact.Both;
+            // 左脚在过脚位前后各支撑 .30 周期；右脚错开半个周期。
+            if (clip == Stride) return gait is < .2f or > .8f ? Contact.Left
+                : gait is > .3f and < .7f ? Contact.Right : Contact.Both;
+            if (clip == Lift && age == 0) return Contact.Both;
+            return clip == PlantRight ? Contact.Right : Contact.Left;
+        }
     }
 }

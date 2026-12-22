@@ -31,6 +31,7 @@ class Protocol(unittest.TestCase):
 
             first = advance(request(16_666))
             self.assertEqual(first["step"], 0)
+            self.assertEqual(first["pose"]["travel"], dict(clip="Front", direction=0, phase=0))
             tail = first["pose"]["tail"]
             self.assertEqual(tail["root"], dict(x=640, y=602.4))
             self.assertEqual(set(tail), {"root", "heart", *(f"p{i}" for i in range(1, 16))})
@@ -47,6 +48,24 @@ class Protocol(unittest.TestCase):
             self.assertEqual(child.stdout.read(), "")
             self.assertEqual(child.stderr.read(), "")
 
+    def test_travel(self):
+        # 以不整除 60 Hz 的间隔取样，不依赖绘制端自己的步态时钟。
+        frames = subprocess.run(COMMAND, input=(request(70_000) + "\n") * 900,
+                                capture_output=True, text=True, check=True, timeout=10)
+        clips = set()
+        for frame in map(json.loads, frames.stdout.splitlines()):
+            travel = frame["pose"]["travel"]
+            self.assertEqual(set(travel), {"clip", "direction", "phase"})
+            clip = travel["clip"]
+            clips.add(clip)
+            if clip == "Front":
+                self.assertEqual((travel["direction"], travel["phase"]), (0, 0))
+            else:
+                self.assertIn(travel["direction"], (-1, 1))
+                self.assertEqual(travel["phase"], frame["progress"])
+                self.assertEqual(frame["activity"], "Turning" if clip in ("TurnOut", "TurnIn") else "Walking")
+        self.assertEqual(clips, {"Front", "TurnOut", "Lift", "Stride", "PlantLeft", "PlantRight", "TurnIn"})
+
     def test_replay_and_workspace(self):
         area = dict(x=-1280, y=40, width=1280, height=680)
         tap = [event(k, x=-60) for k in ("Down", "Up")]
@@ -59,6 +78,15 @@ class Protocol(unittest.TestCase):
         self.assertEqual(first["activity"], "Idle")
         self.assertEqual(second["interactions"]["lastRelease"], "Tap")
         self.assertEqual(last["step"], 15)
+
+    def test_unrepresentable_step(self):
+        # 有限坐标，但单精度分辨率已大于站高，不能选择一个等于原地的目标。
+        line = request(250_000, area=AREA | dict(x=1e10))
+        result = subprocess.run(COMMAND, input=(line + "\n") * 80, capture_output=True,
+                                text=True, check=True, timeout=5)
+        frames = list(map(json.loads, result.stdout.splitlines()))
+        self.assertEqual(len(frames), 80)
+        self.assertTrue(all(f["pose"]["travel"]["clip"] == "Front" for f in frames))
 
     def test_invalid_line_stops_process(self):
         bad = [

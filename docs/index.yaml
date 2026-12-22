@@ -27,6 +27,7 @@ modules:
       trial: Check/Trial.cs
       inputs_and_gestures: Check/InputChecks.cs
       behavior_and_stability: Check/BehaviorChecks.cs
+      travel_and_support: Check/TravelChecks.cs
       demo: Check/Demo.cs
   desktop:
     project: Desktop/Desktop.csproj

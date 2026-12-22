@@ -15,7 +15,7 @@ public sealed partial class Simulation
     private Activity activity = Idle;
     private int age, duration;
     private Plan plan = new(Intent.Idle, Reason.Start);
-    private float gait, fatigue, displeasure;
+    private float fatigue, displeasure;
     private Interactions interactions;
 
     public TimeSpan Elapsed { get; private set; }
@@ -62,11 +62,12 @@ public sealed partial class Simulation
         workspace.Validate();
         if (desk == workspace) return;
         bool grounded = OnFloor;
+        float oldX = feet.X;
         desk = workspace;
         if (activity == Held) feet = drag.UnclampedFeet;
         else if (grounded) feet.Y = desk.Floor;
         feet = Constrain(feet);
-        OnDeskChanged();
+        OnDeskChanged(feet.X != oldX);
         if (activity is Falling or Sliding)
         {
             StopAtEdges();
@@ -93,10 +94,8 @@ public sealed partial class Simulation
         age = 0;
     }
 
-    private float Progress => activity == Walking ? gait : MathF.Min(1, (float)age / (duration > 0 ? duration : 15));
-    private Contact Support => !OnFloor || activity == Held ? Contact.None
-        : activity != Walking || gait is < .08f or > .92f or (>= .42f and <= .58f) ? Contact.Both
-        : gait < .5f ? Contact.Left : Contact.Right;
+    private float Progress => activity == Walking && clip == TravelClip.Stride
+        ? gait : MathF.Min(1, (float)age / (duration > 0 ? duration : 15));
 
     private bool OnFloor => feet.Y == desk.Floor;
     private float Margin => MathF.Min(Size * .24f, desk.Width / 2);

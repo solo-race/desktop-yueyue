@@ -38,6 +38,10 @@ public readonly record struct Interactions(int Grabs, int Releases, int Taps, in
 public enum Expression { Calm, Surprised, Grumpy, Happy, Proud, Drowsy }
 public enum Contact { None, Left, Right, Both }
 
+// Direction 为这次出行的屏幕方向；收步和转回正面时不翻转。Stride 两步一圈。
+public enum TravelClip { Front, TurnOut, Lift, Stride, PlantLeft, PlantRight, TurnIn }
+public readonly record struct Travel(TravelClip Clip, int Direction, float Phase);
+
 // 16 节尾巴的桌面投影。Heart 是最后一节接入心形凹口的点，不参与身体命中。
 // 直接按值保留关节，旧帧不会引用模拟下一步要写入的缓冲区。
 public readonly record struct Tail(
@@ -48,9 +52,9 @@ public readonly record struct Tail(
 
 // 眼神和头部朝向是屏幕空间偏移（各轴 -1..1），眨眼为闭合量（0..1）。
 public readonly record struct Pose(Expression Expression, bool Attentive, Vector2 Eyes,
-    Vector2 Head, float Blink, Tail Tail);
+    Vector2 Head, float Blink, Tail Tail, Travel Travel);
 
-// Progress 在步行时为步态周期，限时动作时为完成度。Plan 是自主意图，手中及落地前暂停执行。
+// Progress 在 Stride 时为步态周期，限时动作时为完成度。Plan 是自主意图，手中及落地前暂停执行。
 public readonly record struct Frame(long Step, Vector2 Feet, Vector2 Velocity, int Facing,
     Activity Activity, float Progress, bool Grounded, Contact Contact, Plan Plan,
     float Fatigue, float Displeasure, Interactions Interactions, Pose Pose);

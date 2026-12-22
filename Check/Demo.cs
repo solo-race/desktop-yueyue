@@ -16,11 +16,18 @@ static class Demo
         {
             if (f.Step - last.Step < 5 * Simulation.Hz && f.Step != 0 &&
                 f.Activity == last.Activity && f.Plan == last.Plan && f.Interactions == last.Interactions &&
+                f.Pose.Travel.Clip == last.Pose.Travel.Clip &&
                 f.Pose.Expression == last.Pose.Expression && f.Pose.Attentive == last.Pose.Attentive) return;
 
             string action = f.Activity switch
             {
-                Idle => "站立", Looking => "张望", Turning => "转身", Walking => "走路",
+                Idle => "站立", Looking => "张望",
+                Turning => f.Pose.Travel.Clip == TravelClip.TurnIn ? "转回正面" : "转向侧面",
+                Walking => f.Pose.Travel.Clip switch
+                {
+                    TravelClip.Lift => "起步", TravelClip.PlantLeft => "左脚支撑收步",
+                    TravelClip.PlantRight => "右脚支撑收步", _ => "走路"
+                },
                 SittingDown => "坐下", Seated => "坐着", StandingUp => "起身",
                 Held => "被拎住", Falling => "下落", Sliding => "滑行", Landing => "缓冲",
                 _ => throw new ArgumentOutOfRangeException()
@@ -94,7 +101,7 @@ static class Demo
         {
             for (int i = 0; i < 15 * Simulation.Hz; i++)
             {
-                if (t.State.Activity == Walking &&
+                if (t.State.Pose.Travel.Clip == TravelClip.Stride &&
                     MathF.Abs(t.State.Plan.TargetX!.Value - t.State.Feet.X) is > 40 and < 95) break;
                 Wait(1);
             }
