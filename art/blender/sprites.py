@@ -17,7 +17,8 @@ def render(candidate, lune, out):
     from lune.recipe import knit
     from lune.study import append_lune, mask_legs, studio_bounce
     from reed import NAME, opened
-    from reed.seated import sit
+    from reed.motion_check import Fit, check_joins
+    from reed.stage import Stage
     from reed.validation import expression
 
     model = candidate / NAME
@@ -32,13 +33,16 @@ def render(candidate, lune, out):
     mask_legs(scene.objects['BaseMesh'])
     studio_bounce(scene)
     scene.camera = scene.objects["Study · fixed orthographic"]
-    scene.camera.location.z = .895  # Put the Lune sole, not the bare foot, at row 537.
     r = scene.render
     r.resolution_x, r.resolution_y, r.resolution_percentage = 432, 576, 100
     r.film_transparent = True
     r.image_settings.file_format = "PNG"
     r.image_settings.color_mode = "RGBA"
     r.image_settings.color_depth = "8"
+    r.use_persistent_data = True
+    stage = Stage(scene)
+    check_joins(stage)
+    fit = Fit(stage)
     out.mkdir(parents=True)
 
     def draw(name, blink=0, gaze=0):
@@ -48,10 +52,13 @@ def render(candidate, lune, out):
         if bpy.ops.render.render(write_still=True) != {"FINISHED"} or not path.stat().st_size:
             raise RuntimeError(f"未完成渲染：{path}")
 
+    fit.check(stage.pose())
     faces = (("open", 0, 0), ("blink", 1, 0), ("left", 0, -1), ("right", 0, 1))
     for name, blink, gaze in faces:
         draw(name, blink, gaze)
-    for step in sit(scene):
+    expression(scene)
+    for step in range(1, 9):
+        fit.check(stage.pose(sit=step/8))
         if step < 8:
             draw(f"sit-{step}")
     for name, blink, gaze in faces:

@@ -11,7 +11,12 @@ commands:
   reed_sprites: [python3, art/blender/sprites.py]
 desktop_sprites:
   source: art/blender/sprites.py
-  poses: art/blender/reed/seated.py
+  stage: art/blender/reed/stage.py
+  footwork: art/blender/reed/gait.py
+  upper_body: art/blender/reed/gesture.py
+  dress_and_hair: art/blender/reed/drape.py
+  sitting: art/blender/reed/seated.py
+  geometry_checks: art/blender/reed/motion_check.py
   inputs: [reed-shoulder, lune-shoes]
   expressions: [open, blink, left, right]
   transition_frames: 7
