@@ -9,7 +9,7 @@ export const FOOT_Y = 256;
 const PX = 240 / 510;
 const STRIDE = 950 * Math.sin(75 * Math.PI / 180) * 576 / 2120 * PX;
 
-function sample(clips, {pose: {sit, travel: {clip, direction, phase}}}) {
+function sample({clips, poses}, {sit, travel: {clip, direction, phase}}) {
     if (clip === 'Front')
         return [clips.Front[Math.round(sit * (clips.Front.length - 1))], 0];
 
@@ -17,9 +17,16 @@ function sample(clips, {pose: {sit, travel: {clip, direction, phase}}}) {
     if (clip !== 'Stride')
         return [track[Math.round(phase * (track.length - 1))], 0];
 
-    // 支撑脚在原图里相对身体向后退。补足选取最近一张造成的差值，
+    const tick = phase * track.length;
+    let n = Math.round(tick);
+    // 挪动后下一步不一定踩在整拍上。双支撑边界只取双脚落地的一侧；
+    // 用姿态而不是 contact 判定，按住时接触为 None，但身体应保持不变。
+    const both = (phase >= .2 && phase <= .3) || (phase >= .7 && phase <= .8);
+    if (both && poses[track[n]].soles.some(sole => sole[2] > 0))
+        n += Math.sign(tick - n);
+
+    // 支撑脚在原图里相对身体向后退。补足选图造成的位移差值，
     // 再回绕索引，避免过零时跳一整步。不改变模拟位置或下一帧的相位。
-    const n = Math.round(phase * track.length);
     return [track[n % track.length], direction * (n / track.length - phase) * STRIDE];
 }
 
@@ -51,7 +58,7 @@ export class Renderer {
     }
 
     prepare(frame) {
-        const [index, correction] = sample(this.atlas.clips, frame);
+        const [index, correction] = sample(this.atlas, frame.pose);
         const pose = this.atlas.poses[index];
         const face = expression(frame.pose);
         const left = Math.round(frame.feet.x) - FOOT_X;

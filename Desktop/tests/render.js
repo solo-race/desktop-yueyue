@@ -131,8 +131,10 @@ const last = [null, null];
 let locks = 0;
 let drift = 0;
 function support(frame, image) {
-    const {clip, direction, phase} = frame.pose.travel;
+    const {clip, direction} = frame.pose.travel;
     const {crop, soles} = renderer.atlas.poses[image.index];
+    const track = renderer.atlas.clips[direction].Stride;
+    const phase = track.indexOf(image.index) / track.length;
     for (const [i, [x, y, lift]] of soles.entries()) {
         const loaded = frame.contact === 'Both' || frame.contact === ['Left', 'Right'][i];
         require((lift === 0) === loaded, `支撑脚不符：${frame.step} / ${image.index}`);
@@ -142,7 +144,7 @@ function support(frame, image) {
         }
         const ground = image.top + image.y + (y - crop[1]) * image.sy;
         const world = image.left + image.x + (x - crop[0]) * image.sx;
-        const age = (Math.round(phase * 72) / 72 + (i ? .8 : .3)) % 1;
+        const age = (phase + (i ? .8 : .3)) % 1;
         const point = clip !== 'Stride' ? 'ball' : age < .18 ? 'heel' : age <= .36 ? 'ball' : 'toe';
         // 鞋头向上弯：平踏时这颗材料点比实际最低的鞋底高约 0.91 像素。
         require(ground - frame.feet.y < .001 && frame.feet.y - ground < (point === 'toe' ? 1 : .05),
@@ -170,6 +172,32 @@ for (const [i, frame] of frames.entries()) {
 // 以 60 Hz 走完两个方向、两种收步和坐下起身；所有帧测落脚，每张不同姿态实绘 1× 和 2×。
 const ticks = Array.from({length: 3800}, (_, i) => [[16667, 16667, 16666][i % 3]]);
 const journey = replay(root, {...area, width: 900}, ticks);
+
+// 把散步中的月月往回挪一小段，复现刚好落在两张图之间的双脚着地。
+const desk = {x: 0, y: 0, width: 720, height: 720};
+const start = Array.from({length: 38}, () => [250_000]);
+const {feet: {x}} = replay(root, desk, start).at(-1);
+for (const dx of [17, 18.9]) {
+    const move = [...start, [0, 'Down', x, 600], [250_000, 'Move', x + dx, 600], [210_000, 'Up', x + dx, 600]];
+    const moved = replay(root, desk, [...move, ...ticks.slice(0, 120)]).slice(move.length - 1);
+    let between = false;
+    last.fill(null);
+    for (const [i, f] of moved.entries()) {
+        if (f.pose.travel.clip !== 'Stride')
+            break;
+        const image = renderer.prepare(f);
+        support(f, image);
+        const {phase, direction} = f.pose.travel;
+        const track = renderer.atlas.clips[direction].Stride;
+        if (!between && track[Math.round(phase * track.length) % track.length] !== image.index) {
+            between = true;
+            const press = replay(root, desk, [...move, ...ticks.slice(0, i), [0, 'Down', f.feet.x, 600]]).at(-1);
+            require(f.contact === 'Both' && press.activity === 'Held' && press.contact === 'None' &&
+                renderer.prepare(press).index === image.index, '在换脚边界按下时画面跳变');
+        }
+    }
+    require(between, '没有覆盖异地续步时的双脚着地边界');
+}
 
 // 不依赖上一帧的缓存：即使第一张拿到的回帧已经按住，侧脸也不能翻回正面、
 // 坐姿也不能突然站起。按住期间仍可眨眼和呼吸。
