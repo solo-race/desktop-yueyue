@@ -44,6 +44,13 @@ function verify(frame, image, scale, name) {
     const tail = pixels();
     require(tail[tip + 3] >= 240 && tail[tip] + tail[tip + 1] + tail[tip + 2] <= 6,
         `心形尾尖断开：${frame.step} / ${image.index}`);
+    const {crop, tail: socket} = renderer.atlas.poses[image.index];
+    const rootX = Math.floor((image.x + (socket[0] - crop[0]) * image.sx) * scale);
+    const rootY = Math.floor((image.y + (socket[1] - crop[1]) * image.sy) * scale);
+    require(tail[(rootY * width + rootX) * 4 + 3] >= 240, `尾根离身：${frame.step}`);
+    const below = Math.ceil((frame.feet.y - image.top) * scale);
+    for (let i = below * width * 4 + 3; i < tail.length; i += 4)
+        require(tail[i] <= 16, `心尾穿过落脚线：${frame.step} / ${image.index}`);
     cr.setOperator(Cairo.Operator.CLEAR);
     cr.paint();
     cr.setOperator(Cairo.Operator.OVER);

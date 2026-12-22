@@ -83,12 +83,16 @@ export class Renderer {
 
         const [u, v, width, height] = pose.crop;
         const [tx, ty] = pose.tail;
+        // 坐下时相机向膝盖俯视，尾根会比模拟骨盆再低几像素。
+        // 完整跟随尾根，但给末端 11.25 像素的心尖留出离地余量。
+        const tail = frame.pose.tail;
+        const rootY = y(ty) - tail.root.y;
+        const tailY = Math.min(rootY, fy - 13 - tail.heart.y);
         return {
             index, face, left, top, boxes,
             x: x(u), y: y(v), width, height, sx: PX, sy,
             pixels: this.atlas.image(index, face),
-            tailX: x(tx) - frame.pose.tail.root.x,
-            tailY: y(ty) - frame.pose.tail.root.y,
+            tailX: x(tx) - tail.root.x, tailY, rootDrop: rootY - tailY,
         };
     }
 }
@@ -96,6 +100,6 @@ export class Renderer {
 export function paintTail(cr, frame, image) {
     cr.save();
     cr.translate(image.tailX, image.tailY);
-    drawTail(cr, frame);
+    drawTail(cr, frame, image.rootDrop);
     cr.restore();
 }
