@@ -20,26 +20,31 @@ function hit(x, y) {
 
 let count = 0;
 let minAlpha = 255;
-function verify(frame, name) {
-    const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, WIDTH, HEIGHT);
+function verify(frame, name, scale = 1) {
+    const width = WIDTH * scale;
+    const height = HEIGHT * scale;
+    const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, width, height);
+    surface.setDeviceScale(scale, scale);
     const cr = new Cairo.Context(surface);
     renderer.draw(cr, frame);
     cr.$dispose();
     if (previews && name)
         surface.writeToPNG(`${previews}/${name}.png`);
-    const rgba = Gdk.pixbuf_get_from_surface(surface, 0, 0, WIDTH, HEIGHT).get_pixels();
-    const alpha = (x, y) => rgba[(y * WIDTH + x) * 4 + 3];
+    const rgba = Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height).get_pixels();
+    const alpha = (x, y) => rgba[(y * width + x) * 4 + 3];
     const boxes = renderer.pickBoxes(frame);
-    const heartX = Math.round(FOOT_X + frame.pose.tail.heart.x - frame.feet.x);
-    const heartY = Math.round(FOOT_Y + frame.pose.tail.heart.y - frame.feet.y);
+    const heartX = Math.round((FOOT_X + frame.pose.tail.heart.x - frame.feet.x) * scale);
+    const heartY = Math.round((FOOT_Y + frame.pose.tail.heart.y - frame.feet.y) * scale);
     if (alpha(0, 0) !== 0 || alpha(heartX, heartY) < 240 ||
         !boxes.some(([x, y, w, h]) => x < FOOT_X && x + w > FOOT_X && y <= 141 && y + h > 141))
         throw new Error('透明背景、尾尖位置或身体中心命中有误');
     for (const [x, y, w, h] of boxes) {
-        for (let row = Math.floor(y); row < y + h; row++) {
-            if (!hit(x, row) || !hit(x + w, row) || !hit(x, row + 1) || !hit(x + w, row + 1))
+        for (let row = Math.floor(y * scale); row < (y + h) * scale; row++) {
+            const top = row / scale;
+            const bottom = (row + 1) / scale;
+            if (!hit(x, top) || !hit(x + w, top) || !hit(x, bottom) || !hit(x + w, bottom))
                 throw new Error(`模拟未命中 ${frame.activity} ${frame.progress} @ ${x},${row}`);
-            for (let col = Math.floor(x); col < x + w; col++) {
+            for (let col = Math.floor(x * scale); col < (x + w) * scale; col++) {
                 minAlpha = Math.min(minAlpha, alpha(col, row));
                 if (minAlpha < 224)
                     throw new Error(`透明处命中 ${frame.activity} ${frame.progress} @ ${col},${row}: ${minAlpha}`);
@@ -86,5 +91,27 @@ for (const facing of [-1, 1]) {
             verify(frame, preview);
         }
     }
+}
+
+// 同一批真实回帧在两种设备密度下仍用逻辑坐标命中。同步回放只用于离屏测试。
+const dll = Gio.File.new_for_uri(import.meta.url).get_parent()
+    .resolve_relative_path('../bin/Release/net10.0/Desktop.dll');
+const area = {x: -1280, y: 0, width: 1280, height: 720};
+const drag = [[0], [40_000, 'Down', -640, 600], [200_000, 'Move', -560, 380],
+    [150_000, 'Up', -560, 380], [250_000], [250_000], [250_000]];
+const lines = drag.map(([elapsedUs, kind, x, y]) => JSON.stringify({
+    elapsedUs, area, inputs: kind ? [{offsetUs: elapsedUs, kind, x, y}] : [],
+}));
+const child = Gio.Subprocess.new(['/usr/bin/dotnet', dll.get_path()],
+    Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
+const [, output] = child.communicate_utf8(lines.join('\n') + '\n', null);
+if (!child.get_successful())
+    throw new Error('模拟回放失败，请先构建 Desktop Release');
+const frames = output.trimEnd().split('\n').map(line => JSON.parse(line));
+if (frames.map(f => f.activity).join() !== 'Idle,Held,Held,Falling,Falling,Landing,Idle')
+    throw new Error('拎起、放下、着地和恢复动作不符');
+for (const [index, frame] of frames.entries()) {
+    verify(frame);
+    verify(frame, `drag-${index}-${frame.activity}@2x`, 2);
 }
 print(`${count} frames, all picks inside body, minimum opacity ${minAlpha}/255`);

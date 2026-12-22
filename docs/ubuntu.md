@@ -12,7 +12,7 @@ python3 art/blender/sprites.py --candidate local/output/reed-ubuntu --out local/
 python3 Desktop/package.py --sprites local/output/reed-sprites --out local/output/ubuntu
 ```
 
-打包时构建 C#、离屏验证表情，只收录扩展源码、元数据、四张 PNG 和四个 .NET 运行文件。ZIP 含私有贴图，留在 `local/output/`，不要上传。运行时不需要 Blender、模型、Python 或仓库。
+打包时构建 C#、离屏验证表情及实际回帧，只收录扩展源码、元数据、四张 PNG 和四个 .NET 运行文件。ZIP 含私有贴图，留在 `local/output/`，不要上传。运行时不需要 Blender、模型、Python 或仓库。
 
 ## 安装与使用
 
@@ -50,4 +50,13 @@ gjs -m Desktop/tests/pipe.js Desktop/bin/Release/net10.0/Desktop.dll
 gjs -m Desktop/tests/render.js local/output/reed-sprites
 ```
 
-渲染测试可在最后追加一个新的 `local/output/` 子目录保存预览；它验证双向视线和眨眼，并逐像素核对不同动作的命中区不透明度和模拟身体边界。离屏检查不等于真实合成器中的输入与显示验收。
+渲染测试可在最后追加一个新的 `local/output/` 子目录保存预览；它验证双向视线和眨眼，逐像素核对不同动作的命中区不透明度和模拟身体边界，还用实际进程在负原点工作区回放拎起、放下、着地，在 1× 和 2× 像素密度绘制。预览文件 `drag-0-Idle@2x.png` 至 `drag-6-Idle@2x.png` 是这些回帧，不是桌面截图。
+
+## Wayland 实机验收
+
+离屏测试不能证明 Shell 已加载扩展或正确派发鼠标事件。请在 Ubuntu amd64 的 GNOME 50 Wayland 会话中单独核对：
+
+1. `gnome-extensions info yueyue@desktop.local` 显示已运行；顶栏只有一个月亮菜单。主屏工作区下沿能看到透明背景、双脚和心形尾巴，角色会自主活动。
+2. 在月月下方放一个可点击的窗口。点击尾巴和透明空白，应由下层窗口接收；轻点身体或快速拖出原位置后松手，应能抓住、放下，松手后不再跟手。关闭「鼠标互动」后点击身体也应穿透。
+3. 抓起时打开概览再返回，不能残留抓取；切换主屏全屏、锁屏再解锁、切换「显示月月」，核对隐藏与恢复。切换主屏或改变工作区后，脚底应重新落在可用区域内。
+4. 在可用的整数和分数缩放下，分别检查轮廓、脚底和鼠标命中对齐。停用后确认人物、菜单和对应的 `Desktop.dll` 进程均消失；重新启用不应出现重复实例。异常时先停用扩展，不要强制重启 Shell。
