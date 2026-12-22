@@ -14,7 +14,8 @@ static partial class Checks
         Console.WriteLine("通过：自主步态与休息、窄桌面、原地续走及放弃失效目标");
         Attention();
         MoodAndTail();
-        Console.WriteLine("通过：掠过与停留、转身视线、短期记忆与尾尖摆幅");
+        TailMotion();
+        Console.WriteLine("通过：掠过与停留、转身视线、短期记忆、尾节长度、转身与尾尖摆幅");
         Stability();
     }
 
@@ -33,6 +34,7 @@ static partial class Checks
             wide.Steps(steps, f =>
             {
                 activities.Add(f.Activity);
+                CheckLinks(wide, f);
                 firstGoal ??= f.Plan.TargetX;
                 left |= f.Contact == Contact.Left;
                 right |= f.Contact == Contact.Right;
@@ -173,6 +175,66 @@ static partial class Checks
         shaken.Expect(shaken.State.Displeasure == 0 && shaken.State.Pose.Expression != Grumpy, "未自然恢复");
     }
 
+    private static void CheckLinks(Trial t, Frame f)
+    {
+        var tail = f.Pose.Tail;
+        ReadOnlySpan<Vector2> joints = [tail.Root, tail.P1, tail.P2, tail.P3, tail.P4, tail.P5,
+            tail.P6, tail.P7, tail.P8, tail.P9, tail.P10, tail.P11, tail.P12, tail.P13,
+            tail.P14, tail.P15, tail.Heart];
+        for (int i = 1; i < joints.Length; i++)
+            t.Expect(Vector2.Distance(joints[i], joints[i - 1]) <= t.Sim.Size * .61f / 16 + .001f &&
+                joints[i].Y < f.Feet.Y - .05f * t.Sim.Size, "尾节越界、拉长或穿地");
+    }
+
+    private static void TailMotion()
+    {
+        var t = new Trial();
+        var tail = t.State.Pose.Tail;
+        t.Expect(tail.Root == t.State.Feet - new Vector2(0, 49) &&
+            tail.P4.Y > tail.P7.Y && tail.Heart.Y > tail.P12.Y && tail.Heart.X > tail.P13.X,
+            "尾根应藏在骨盆后，静息时舒展、下垂、内收");
+        var shifted = new Trial(desk: new Workspace(-840, -500, 840, 500)).State.Pose.Tail;
+        t.Expect(Vector2.Distance(tail.Heart - tail.Root, shifted.Heart - shifted.Root) < .001f,
+            "负原点改变了静息姿态");
+
+        void CheckHook(Frame f)
+        {
+            var tip = f.Pose.Tail;
+            t.Expect(Vector2.Distance(tip.P15, tip.Heart) > .037f * t.Sim.Size,
+                "原地勾尾时末节不能缩短并反转");
+        }
+        t.Send(Pointer.Move, t.Hand);
+        t.Steps(25, CheckHook);
+        t.Expect(t.State.Pose.Attentive && t.State.Pose.Tail.Heart.Y > tail.Root.Y,
+            "指针引起注意时尾尖不能瞬移");
+        t.Steps(65, CheckHook);
+        t.Expect(t.State.Pose.Tail.Heart.Y < tail.Root.Y, "专注后应勾起尾巴");
+        t.Send(Pointer.Down, t.Hand);
+        t.Send(Pointer.Move, t.Hand - new Vector2(0, 80));
+        t.Expect(t.State.Pose.Tail.Root == tail.Root - new Vector2(0, 80), "抓起时尾根脱离身体");
+        t.Steps(75, f => CheckLinks(t, f));
+        t.Expect(t.State.Pose.Tail.Heart.Y - t.State.Pose.Tail.Root.Y > tail.Heart.Y - tail.Root.Y,
+            "拎起后应放松下垂");
+        t.Send(Pointer.Cancel);
+        t.Until(f => f.Activity == Landing, 60, "没有落地");
+        var atLanding = t.State.Pose.Tail.Heart.Y;
+        t.Steps(10);
+        t.Expect(t.State.Pose.Tail.Heart.Y < atLanding - 5, "落地应甩起尾尖");
+
+        var turn = new Trial();
+        turn.Until(f => f.Activity == Turning, 120 * Simulation.Hz, "未出现转身");
+        var before = turn.State.Pose.Tail;
+        bool behind = false;
+        turn.Steps(22, f =>
+        {
+            var now = f.Pose.Tail;
+            behind |= MathF.Abs(now.Heart.X - now.Root.X) < 5;
+            turn.Expect(Vector2.Distance(before.Heart, now.Heart) < 10, "转身时尾尖瞬移");
+            before = now;
+        });
+        turn.Expect(behind, "转身时尾巴没有绕过背后");
+    }
+
     private static void Stability()
     {
         var t = new Trial();
@@ -186,12 +248,11 @@ static partial class Checks
         static bool Unit(float x) => x is >= 0 and <= 1;
         void Inspect(Frame f)
         {
-            var tail = f.Pose.Tail;
+            CheckLinks(t, f);
             t.Expect(f.Feet.X >= desk.Left && f.Feet.X <= desk.Left + desk.Width &&
                 f.Feet.Y >= desk.Top + t.Sim.Size && f.Feet.Y <= desk.Floor &&
                 f.Grounded == (f.Feet.Y == desk.Floor), "越界或着地状态错误");
             t.Expect(Finite(f.Velocity) && Finite(f.Pose.Eyes) && Finite(f.Pose.Head) &&
-                Finite(tail.Root) && Finite(tail.Bend) && Finite(tail.Curl) && Finite(tail.Heart) &&
                 Unit(f.Pose.Blink) && Unit(f.Fatigue) && Unit(f.Displeasure) && Unit(f.Progress) &&
                 (f.Plan.TargetX is not float x || x >= desk.Left && x <= desk.Left + desk.Width),
                 "姿态、目标或会话状态异常");

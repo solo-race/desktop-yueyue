@@ -15,9 +15,11 @@ topics:
     positive_y: down
     gaze_space: screen
     mirror_gaze_on_turn: false
-    tail_tip: heart
+    tail_tip: solid_black_heart_along_last_link
+    tail_links: 16
+    tail_length_in_heights: 0.61
     tail_grabbable: false
-    sources: [Yueyue/Model.cs, Yueyue/Pose.cs, Check/BehaviorChecks.cs]
+    sources: [Yueyue/Model.cs, Yueyue/Pose.cs, Yueyue/Tail.cs, Check/BehaviorChecks.cs]
   interruption:
     intent: Frame.Plan
     action: Frame.Activity

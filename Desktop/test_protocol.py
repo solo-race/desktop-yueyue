@@ -31,7 +31,11 @@ class Protocol(unittest.TestCase):
 
             first = advance(request(16_666))
             self.assertEqual(first["step"], 0)
-            self.assertEqual(first["pose"]["tail"]["root"], dict(x=611.2, y=628.8))
+            tail = first["pose"]["tail"]
+            self.assertEqual(tail["root"], dict(x=640, y=602.4))
+            self.assertEqual(set(tail), {"root", "heart", *(f"p{i}" for i in range(1, 16))})
+            self.assertLess(tail["heart"]["x"], tail["root"]["x"])
+            self.assertGreater(tail["heart"]["y"], tail["root"]["y"])
             held = advance(request(1, event("Down"), event("Move", 1, 700, 410)))
             self.assertEqual((held["step"], held["activity"]), (1, "Held"))
             self.assertEqual(held["feet"], dict(x=700, y=520))

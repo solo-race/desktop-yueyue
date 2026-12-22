@@ -38,8 +38,13 @@ public readonly record struct Interactions(int Grabs, int Releases, int Taps, in
 public enum Expression { Calm, Surprised, Grumpy, Happy, Proud, Drowsy }
 public enum Contact { None, Left, Right, Both }
 
-// 三次曲线使用桌面坐标；末端固定为心形，不参与身体命中。
-public readonly record struct Tail(Vector2 Root, Vector2 Bend, Vector2 Curl, Vector2 Heart);
+// 16 节尾巴的桌面投影。Heart 是最后一节接入心形凹口的点，不参与身体命中。
+// 直接按值保留关节，旧帧不会引用模拟下一步要写入的缓冲区。
+public readonly record struct Tail(
+    Vector2 Root, Vector2 P1, Vector2 P2, Vector2 P3, Vector2 P4,
+    Vector2 P5, Vector2 P6, Vector2 P7, Vector2 P8,
+    Vector2 P9, Vector2 P10, Vector2 P11, Vector2 P12,
+    Vector2 P13, Vector2 P14, Vector2 P15, Vector2 Heart);
 
 // 眼神和头部朝向是屏幕空间偏移（各轴 -1..1），眨眼为闭合量（0..1）。
 public readonly record struct Pose(Expression Expression, bool Attentive, Vector2 Eyes,

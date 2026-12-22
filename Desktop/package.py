@@ -21,7 +21,7 @@ def main():
         parser.error("请使用 local/output 下的表情目录和全新的输出目录")
 
     files = {name: DESKTOP / "gnome" / name for name in
-             ("metadata.json", "extension.js", "pipe.js", "render.js")}
+             ("metadata.json", "extension.js", "pipe.js", "render.js", "tail.js")}
     for name in ("open.png", "blink.png", "left.png", "right.png"):
         files[f"sprites/{name}"] = sprites / name
     for name in ("Desktop.dll", "Desktop.deps.json", "Desktop.runtimeconfig.json", "Yueyue.dll"):

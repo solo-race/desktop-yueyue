@@ -8,7 +8,6 @@ public sealed partial class Simulation
 {
     private Vector2? stillPoint;
     private Vector2 focus, eyes, head;
-    private Vector2 previousRoot, heartOffset;
     private int dwell;
     private long lookUntil, surpriseUntil, happyUntil, proudUntil, nextTap;
 
@@ -58,7 +57,7 @@ public sealed partial class Simulation
     private void TickPose()
     {
         displeasure = MathF.Max(0, displeasure - Dt / 12);
-        Vector2 eyeOrigin = feet - new Vector2(0, Size * (.76f - .14f * Sit));
+        Vector2 eyeOrigin = feet - new Vector2(0, Size * (.84f - .37f * Sit));
         // 同一停留点只触发一次。持握和落地中不计时。
         if (!Interrupted && stillPoint is { } p && dwell < 21 && ++dwell == 21
             && Vector2.Distance(p, eyeOrigin) <= 2.4f * Size)
@@ -84,36 +83,10 @@ public sealed partial class Simulation
         StandingUp => 1 - Progress,
         _ => 0
     };
-    private Vector2 TailRoot => feet + Size * new Vector2(-.12f * facing, -.38f + .14f * Sit);
-
-    private void TickTail()
-    {
-        float phase = step % 180 * (MathF.Tau / 180);
-        float swing = Mood == Happy ? .14f * MathF.Sin(phase * 4) : .04f * MathF.Sin(phase);
-        float lift = Mood switch
-        {
-            Proud => .24f,
-            Surprised => .18f + .08f * MathF.Sin(phase * 15),
-            Grumpy => -.12f,
-            _ => 0
-        };
-        var target = new Vector2(-facing * (.44f + .4f * swing), -.04f - lift + swing);
-        Vector2 root = TailRoot;
-        // 尾尖稍落后于尾根；突然拖动时限制拉伸，避免整条尾巴留在原地。
-        var lag = Vector2.Clamp(heartOffset + (previousRoot - root) / Size - target,
-            new(-.16f), new(.16f));
-        heartOffset = step == 0 ? target : target + .78f * lag;
-        previousRoot = root;
-    }
 
     private Pose CurrentPose()
     {
-        Vector2 root = TailRoot;
-        var tail = new Tail(root,
-            root + Size * new Vector2(-.2f * facing, .21f),
-            root + Size * new Vector2(heartOffset.X * 1.25f, .16f + .5f * heartOffset.Y),
-            root + Size * heartOffset);
         float blink = MathF.Max(0, 1 - MathF.Abs(step % 229 - 170) / 5f);
-        return new(Mood, Attentive, eyes, head, Mood == Drowsy ? .55f + .45f * blink : blink, tail);
+        return new(Mood, Attentive, eyes, head, Mood == Drowsy ? .55f + .45f * blink : blink, CurrentTail());
     }
 }

@@ -1,4 +1,5 @@
 import Cairo from 'cairo';
+import {drawTail} from './tail.js';
 
 // 逻辑坐标；两侧为模拟的尾巴及快速拖动时的滞后留白。
 export const WIDTH = 416;
@@ -41,42 +42,6 @@ function parts({activity, progress, step, velocity, pose}) {
     return result;
 }
 
-function drawTail(cr, {feet, facing, pose: {tail: {root, bend, curl, heart}}}) {
-    cr.save();
-    cr.translate(FOOT_X - feet.x, FOOT_Y - feet.y);
-    cr.moveTo(root.x, root.y);
-    cr.curveTo(bend.x, bend.y, curl.x, curl.y, heart.x, heart.y);
-    cr.setSourceRGBA(.97, .88, .94, .55);
-    cr.setLineWidth(5);
-    cr.strokePreserve();
-    cr.setSourceRGB(.14, .09, .17);
-    cr.setLineWidth(3.6);
-    cr.strokePreserve();
-    cr.setSourceRGB(.37, .27, .36);
-    cr.setLineWidth(1.2);
-    cr.stroke();
-
-    cr.translate(heart.x, heart.y);
-    cr.rotate(.32 * facing);
-    cr.moveTo(0, 9);
-    cr.curveTo(-18, -3, -6, -14, 0, -6);
-    cr.curveTo(6, -14, 18, -3, 0, 9);
-    cr.closePath();
-    const ruby = new Cairo.LinearGradient(0, -9, 0, 9);
-    ruby.addColorStopRGB(0, .93, .29, .43);
-    ruby.addColorStopRGB(1, .35, .04, .18);
-    cr.setSource(ruby);
-    cr.fillPreserve();
-    cr.setLineJoin(Cairo.LineJoin.ROUND);
-    cr.setSourceRGB(.15, .08, .16);
-    cr.setLineWidth(1.8);
-    cr.stroke();
-    cr.setSourceRGBA(1, .91, .92, .9);
-    cr.arc(-4.5, -4.6, 1.4, 0, TAU);
-    cr.fill();
-    cr.restore();
-}
-
 export class Renderer {
     constructor(directory) {
         this._sprites = {};
@@ -90,7 +55,10 @@ export class Renderer {
     }
 
     draw(cr, frame) {
+        cr.save();
+        cr.translate(FOOT_X - frame.feet.x, FOOT_Y - frame.feet.y);
         drawTail(cr, frame);
+        cr.restore();
         const {blink, eyes, attentive} = frame.pose;
         const threshold = attentive ? .04 : .14;
         const image = blink >= .5 ? 'blink' : eyes.x < -threshold ? 'left' :

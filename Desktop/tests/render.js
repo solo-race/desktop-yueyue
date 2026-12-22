@@ -35,6 +35,13 @@ function verify(frame, name, scale = 1) {
     const boxes = renderer.pickBoxes(frame);
     const heartX = Math.round((FOOT_X + frame.pose.tail.heart.x - frame.feet.x) * scale);
     const heartY = Math.round((FOOT_Y + frame.pose.tail.heart.y - frame.feet.y) * scale);
+    const {heart, p15} = frame.pose.tail;
+    const tangent = Math.atan2(heart.y - p15.y, heart.x - p15.x);
+    const tipX = Math.round(heartX + Math.cos(tangent) * 6 * scale);
+    const tipY = Math.round(heartY + Math.sin(tangent) * 6 * scale);
+    const tip = (tipY * width + tipX) * 4;
+    if (alpha(tipX, tipY) < 240 || rgba[tip] + rgba[tip + 1] + rgba[tip + 2] > 6)
+        throw new Error('尾尖应沿末节延伸成实心黑色心形');
     if (alpha(0, 0) !== 0 || alpha(heartX, heartY) < 240 ||
         !boxes.some(([x, y, w, h]) => x < FOOT_X && x + w > FOOT_X && y <= 141 && y + h > 141))
         throw new Error('透明背景、尾尖位置或身体中心命中有误');
@@ -72,27 +79,6 @@ function eye(frame, x, blink) {
     return {center: total / weight, weight};
 }
 
-// 负原点、两种朝向与最远视线，覆盖跨步、变高、落地的整个周期。
-for (const facing of [-1, 1]) {
-    const feet = {x: -340.5, y: 900};
-    const at = (dx, dy) => ({x: feet.x + dx * facing, y: feet.y + dy});
-    const tail = {root: at(-29, -91), bend: at(-77, -41), curl: at(-161, -58), heart: at(-134, -101)};
-    const still = {feet, facing, activity: 'Idle', progress: 0, step: 0, pose: {tail, head: {x: 0, y: 0}}};
-    const [left, open, right] = [-1, 0, 1].map(x => eye(still, x, 0));
-    if (!(left.center < open.center && open.center < right.center && eye(still, 0, 1).weight < open.weight / 2))
-        throw new Error('眼神方向或眨眼有误');
-    for (const activity of ['Idle', 'Walking', 'Landing', 'SittingDown', 'Seated', 'StandingUp']) {
-        for (let i = 0; i <= 16; i++) {
-            const progress = i / 16;
-            const head = {x: i ? facing : 0, y: i % 2 ? -1 : 1};
-            const pose = {head, eyes: head, blink: i === 16 ? 1 : 0, tail, attentive: true};
-            const frame = {feet, facing, activity, progress, pose, step: i * 13, velocity: {x: 288 * facing}};
-            const preview = [0, 4, 8, 12, 16].includes(i) && `${activity}-${facing}-${i}`;
-            verify(frame, preview);
-        }
-    }
-}
-
 // 同一批真实回帧在两种设备密度下仍用逻辑坐标命中。同步回放只用于离屏测试。
 const dll = Gio.File.new_for_uri(import.meta.url).get_parent()
     .resolve_relative_path('../bin/Release/net10.0/Desktop.dll');
@@ -114,4 +100,27 @@ for (const [index, frame] of frames.entries()) {
     verify(frame);
     verify(frame, `drag-${index}-${frame.activity}@2x`, 2);
 }
+
+// 负原点、两种朝向与最远视线，覆盖跨步、变高、落地的整个周期。
+for (const facing of [-1, 1]) {
+    const {feet, pose} = frames[0];
+    const tail = {};
+    for (const [key, point] of Object.entries(pose.tail))
+        tail[key] = {x: feet.x + (point.x - feet.x) * facing, y: point.y};
+    const still = {feet, facing, activity: 'Idle', progress: 0, step: 0, pose: {tail, head: {x: 0, y: 0}}};
+    const [left, open, right] = [-1, 0, 1].map(x => eye(still, x, 0));
+    if (!(left.center < open.center && open.center < right.center && eye(still, 0, 1).weight < open.weight / 2))
+        throw new Error('眼神方向或眨眼有误');
+    for (const activity of ['Idle', 'Walking', 'Landing', 'SittingDown', 'Seated', 'StandingUp']) {
+        for (let i = 0; i <= 16; i++) {
+            const progress = i / 16;
+            const head = {x: i ? facing : 0, y: i % 2 ? -1 : 1};
+            const pose = {head, eyes: head, blink: i === 16 ? 1 : 0, tail, attentive: true};
+            const frame = {feet, facing, activity, progress, pose, step: i * 13, velocity: {x: 288 * facing}};
+            const preview = [0, 4, 8, 12, 16].includes(i) && `${activity}-${facing}-${i}`;
+            verify(frame, preview);
+        }
+    }
+}
+
 print(`${count} frames, all picks inside body, minimum opacity ${minAlpha}/255`);
