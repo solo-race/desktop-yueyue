@@ -132,7 +132,7 @@ def check_catalog(trees):
     catalog = read_json("catalog.json")
     stages, recipes = catalog["stages"], catalog["recipes"]
     pins = catalog["model_sha256"]
-    require(catalog["blender"] == "5.3.0", "catalog.json: 需要 Blender 5.3.0")
+    require(re.fullmatch(r"5\.3", str(catalog["blender"])), "catalog.json: 需要 Blender 5.3.x")
     for name, value in (pins | {"reed-shoulder": catalog["selected_reed_shoulder_sha256"]}).items():
         require(re.fullmatch("[0-9a-f]{64}", value), f"catalog.json: {name} 的 SHA-256 无效")
     for key, module, field in (("crescent", "reed", "CRESCENT"), ("profile04", "voile", "HEAD_SHA"),

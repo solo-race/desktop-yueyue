@@ -15,7 +15,8 @@ LOCAL = PROJECT / "local"
 CATALOG = json.loads((HERE / "catalog.json").read_bytes())
 STAGES = CATALOG["stages"]
 PINS = CATALOG["model_sha256"]
-VERSION = CATALOG["blender"]
+VERSION = tuple(map(int, CATALOG["blender"].split(".")))
+VERSION_LABEL = ".".join(map(str, VERSION))
 
 
 def check_inventory(path):
@@ -51,8 +52,8 @@ def worker(name, folder, *files):
     import bpy
 
     if (not __debug__ or not bpy.app.background or bpy.data.filepath
-            or bpy.app.version != tuple(map(int, VERSION.split(".")))):
-        raise RuntimeError(f"需要启用 Python 断言的 Blender {VERSION} 空白后台会话，当前 {bpy.app.version}")
+            or bpy.app.version[:len(VERSION)] != VERSION):
+        raise RuntimeError(f"需要启用 Python 断言的 Blender {VERSION_LABEL}.x 空白后台会话，当前 {bpy.app.version}")
     inputs = dict(zip(STAGES[name]["inputs"], map(Path, files), strict=True))
     sys.path.insert(0, str(HERE))
     module, function = name.split(":")
@@ -60,7 +61,7 @@ def worker(name, folder, *files):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=f"用 Blender {VERSION} 重建本地候选，输出目录必须是新的。")
+    parser = argparse.ArgumentParser(description=f"用 Blender {VERSION_LABEL}.x 重建本地候选，输出目录必须是新的。")
     parser.add_argument("recipe", choices=CATALOG["recipes"])
     parser.add_argument("--inputs", type=Path, default=LOCAL / "input", help="私有输入目录（默认 local/input）")
     parser.add_argument("--input", action="append", default=[], metavar="KEY=PATH", help="指定单个基准路径，可重复")
@@ -89,7 +90,7 @@ def main():
         raise ValueError("输出不能放进输入目录；仓库内请使用 local/output 下的新目录")
     blender = shutil.which(args.blender)
     if not blender:
-        raise FileNotFoundError(f"找不到 Blender {VERSION}：{args.blender}，可用 --blender 指定")
+        raise FileNotFoundError(f"找不到 Blender {VERSION_LABEL}.x：{args.blender}，可用 --blender 指定")
     command = [Path(blender).absolute(), "--background", "--factory-startup", "--disable-autoexec",
                "--python-exit-code", "1", "--python", Path(__file__).resolve(), "--"]
     out.mkdir(parents=True)

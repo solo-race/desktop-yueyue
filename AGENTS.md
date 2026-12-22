@@ -15,7 +15,7 @@ dotnet run --project Check -c Release -- test
 dotnet run --project Check -c Release -- demo --seed 27
 ```
 
-仅改建模时运行 `python3 art/blender/check.py`。有 Blender 5.3.0 及获准输入时，再按 `docs/art/build.md` 重建受影响配方。静态检查不能替代重建和造型验收。手机只验证无图形逻辑；桌面交互与显示须在 Windows x64 和 Ubuntu amd64 分别实测。报告实际执行结果，注明未执行项。
+仅改建模时运行 `python3 art/blender/check.py`。有 Blender 5.3.x 及获准输入时，再按 `docs/art/build.md` 重建受影响配方。静态检查不能替代重建和造型验收。手机只验证无图形逻辑；桌面交互与显示须在 Windows x64 和 Ubuntu amd64 分别实测。报告实际执行结果，注明未执行项。
 
 ## 私有输入与基准
 
