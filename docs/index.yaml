@@ -6,6 +6,7 @@ documents:
   development: AGENTS.md
   art: docs/art/index.yaml
   memory: docs/memory/index.yaml
+  desktop_protocol: docs/desktop-protocol.md
 modules:
   simulation:
     project: Yueyue/Yueyue.csproj
@@ -25,7 +26,15 @@ modules:
       inputs_and_gestures: Check/InputChecks.cs
       behavior_and_stability: Check/BehaviorChecks.cs
       demo: Check/Demo.cs
+  desktop:
+    project: Desktop/Desktop.csproj
+    depends_on: [simulation]
+    sources:
+      pipe: Desktop/Program.cs
+      test: Desktop/test_protocol.py
 commands:
   build: [dotnet, build, Check, -c, Release]
   test: [dotnet, run, --project, Check, -c, Release, --, test]
   demo: [dotnet, run, --project, Check, -c, Release, --, demo, --seed, "27"]
+  build_desktop: [dotnet, build, Desktop, -c, Release]
+  test_desktop: [python3, Desktop/test_protocol.py, -v]
