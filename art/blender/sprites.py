@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 
-def render(candidate, lune, out):
+def render(candidate, lune, out, reuse=None):
     import bpy
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,9 +17,8 @@ def render(candidate, lune, out):
     from lune.recipe import knit
     from lune.study import append_lune, mask_legs, studio_bounce
     from reed import NAME, opened
-    from reed.motion_check import Fit, check_joins
+    from reed.atlas import bake
     from reed.stage import Stage
-    from reed.validation import expression
 
     model = candidate / NAME
     report = json.loads((candidate / "check.json").read_bytes())
@@ -40,49 +39,33 @@ def render(candidate, lune, out):
     r.image_settings.color_mode = "RGBA"
     r.image_settings.color_depth = "8"
     r.use_persistent_data = True
-    stage = Stage(scene)
-    check_joins(stage)
-    fit = Fit(stage)
-    out.mkdir(parents=True)
-
-    def draw(name, blink=0, gaze=0):
-        expression(scene, blink, gaze)
-        path = out / f"{name}.png"
-        r.filepath = str(path)
-        if bpy.ops.render.render(write_still=True) != {"FINISHED"} or not path.stat().st_size:
-            raise RuntimeError(f"未完成渲染：{path}")
-
-    fit.check(stage.pose())
-    faces = (("open", 0, 0), ("blink", 1, 0), ("left", 0, -1), ("right", 0, 1))
-    for name, blink, gaze in faces:
-        draw(name, blink, gaze)
-    expression(scene)
-    for step in range(1, 9):
-        fit.check(stage.pose(sit=step/8))
-        if step < 8:
-            draw(f"sit-{step}")
-    for name, blink, gaze in faces:
-        draw(f"sit-{name}", blink, gaze)
+    bake(Stage(scene), out, digest, lune, reuse)
 
 
 def main():
     from build import LOCAL, background_command
 
     root = LOCAL / "output"
-    parser = argparse.ArgumentParser(description="为 Reed-Shoulder 试穿 Lune 鞋袜，导出站姿、坐姿和过渡表情。")
+    parser = argparse.ArgumentParser(description="为 Reed-Shoulder 试穿 Lune 鞋袜，导出侧步、转身、坐姿和独立表情。")
     parser.add_argument("--candidate", type=Path, default=root / "reed-ubuntu", help="候选目录（默认 local/output/reed-ubuntu）")
     parser.add_argument("--lune", type=Path, default=root / "lune-shoes/Lune-shoes.blend", help="lune-shoes 配方生成的独立鞋袜文件")
-    parser.add_argument("--out", type=Path, default=root / "reed-lune", help="新目录（默认 local/output/reed-lune）")
+    parser.add_argument("--out", type=Path, default=root / "reed-motion", help="新目录（默认 local/output/reed-motion）")
+    parser.add_argument("--reuse", type=Path, help="从中断的同配方导出中核验并复制完整姿态（仍需新的 --out）")
     parser.add_argument("--blender", default="blender", help="Blender 可执行文件路径")
     args = parser.parse_args()
     candidate, lune, out = args.candidate.resolve(), args.lune.resolve(), args.out.resolve()
     if out.exists() or out.is_relative_to(candidate) or out.is_relative_to(lune.parent) or not out.is_relative_to(root):
         parser.error("请用 --out 指定 local/output 下、候选目录以外的新目录")
-    command = background_command(args.blender, __file__)
-    result = subprocess.run([*command, candidate, lune, out])
+    command = [*background_command(args.blender, __file__), candidate, lune, out]
+    if args.reuse:
+        reuse = args.reuse.resolve()
+        if not reuse.is_relative_to(root) or out.is_relative_to(reuse) or not (reuse / "progress.jsonl").is_file():
+            parser.error("请用 --reuse 指定 local/output 下包含进度记录的独立目录")
+        command.append(reuse)
+    result = subprocess.run(command)
     if result.returncode:
-        sys.exit(f"表情导出失败，Blender 退出码 {result.returncode}")
-    print(f"本地桌宠表情：{out}")
+        sys.exit(f"动作导出失败，Blender 退出码 {result.returncode}")
+    print(f"本地桌宠动作：{out}")
 
 
 if __name__ == "__main__":
@@ -92,4 +75,4 @@ if __name__ == "__main__":
         try:
             main()
         except OSError as exc:
-            sys.exit(f"表情导出失败：{exc}")
+            sys.exit(f"动作导出失败：{exc}")

@@ -17,9 +17,11 @@ desktop_sprites:
   dress_and_hair: art/blender/reed/drape.py
   sitting: art/blender/reed/seated.py
   geometry_checks: art/blender/reed/motion_check.py
+  bake: art/blender/reed/atlas.py
   inputs: [reed-shoulder, lune-shoes]
-  expressions: [open, blink, left, right]
-  transition_frames: 7
+  expressions: [open, half, blink, left, right]
+  poses: 425
+  samples: {Front: 33, TurnOut: 41, Lift: 13, Stride: 72, PlantLeft: 19, PlantRight: 19, TurnIn: 41}
 materials:
   library: art/blender/materials/recipe/__init__.py
   presets: art/blender/materials/design/presets.json

@@ -42,7 +42,7 @@ Reed 配方只负责头颈和发束，不能把赤脚的候选直接当成完整
 ```sh
 python3 art/blender/build.py lune-shoes
 python3 art/blender/sprites.py --candidate local/output/reed-ubuntu \
-  --lune local/output/lune-shoes/Lune-shoes.blend --out local/output/reed-lune
+  --lune local/output/lune-shoes/Lune-shoes.blend --out local/output/reed-motion
 ```
 
 [导出器](../../art/blender/sprites.py)默认使用上述路径，也接受 `--blender 可执行文件`。它核对 Reed 候选和同目录 `check.json` 的 SHA-256，重开检查独立的 Lune 鞋袜，再在第 21 帧试穿。保留选定的 `veil` 厚度和 3% 收口。输出必须是 `local/output/` 下、候选目录以外的新目录。失败时不得使用残留文件。
@@ -51,7 +51,11 @@ Lune 重开检查直接读取求值网格的面角、边和三角形，不在 Bl
 
 [坐地试姿](../../art/blender/reed/seated.py)只处理内存里的求值副本：膝踝分段屈曲，鞋与足部一起转动，双腿并拢偏向一侧，三层裙摆向两边铺开，袖口、手和长发随之调整。正交相机略微俯视，按鞋底投影对齐地面。这是桌宠正面试姿，不保存场景，不替代静态试装或原模型验收。
 
-15 张本地 PNG 均为 432 × 576、8 位 RGBA，身体中线和地面锚点为 (216, 537)（左上角为原点）。站姿 `open.png` 平视，`blink.png` 闭眼，`left.png` 和 `right.png` 按屏幕左右命名；坐姿加 `sit-` 前缀。中间七张 `sit-1.png` 至 `sit-7.png` 按坐下顺序播放，起身时逆放。不要把坐姿切开或纵向压短。仅在本机使用这些图片，不提交、分发模型或贴图；桌面运行不需要 Blender 或 Python。
+[动作导出](../../art/blender/reed/atlas.py)用 Cycles 逐姿态渲染，CPU 上可能需要数小时。正常结束才有 `motion.json`。中断后可用 `--reuse local/output/reed-motion --out local/output/reed-motion-02`，其余参数不变。它读取原目录的 `progress.jsonl`，核对模型、Blender 构建、配方源码及已完成的每组图片和坐标，再复制到**新目录**续算。文件缺失或校验失败即停止；不能把残缺的输出交给桌面。
+
+425 个姿态共 2,125 张 8 位 RGBA PNG。每个编号对应一张 432 × 576 全身图和四张 128 × 80 眼部裁片（`-half` 半闭、`-blink` 闭眼、`-left` 和 `-right` 按屏幕方向）。原点在左上，地面锚点为 (216, 537)。`motion.json` 的 `clips` 按相位给出编号，`poses` 保存眼部裁片原点、肩中点、尾根、左右鞋底支点及保守的命中矩形。鞋底项为投影 x、y 和离地毫米数，坐姿不作步态支撑。裁片在缩放前替换完整矩形，不把两双眼睛混合。
+
+正面有 33 档完整姿势，从站立到坐地，起身逆放。两侧各自求解转出、起步、循环、两种收步和转回。除循环的 72 帧不重复首帧外，其他序列包含首尾，接缝引用同一张图。所有图片和进度记录只用于本机，不提交或分发；桌面运行不需要 Blender 或 Python。
 
 ### 身体和衣发共用的姿态
 

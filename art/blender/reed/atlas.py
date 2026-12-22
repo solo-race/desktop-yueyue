@@ -1,0 +1,176 @@
+"""Bake complete poses and independent eye patches in a single camera frame."""
+import hashlib
+import json
+from pathlib import Path
+import shutil
+
+import bpy
+import numpy as np
+
+from .motion_check import Fit, check_joins
+from .stage import _world
+from .validation import expression
+
+EYES = {'half': (.55, 0), 'blink': (1, 0), 'left': (0, -1), 'right': (0, 1)}
+
+
+def schedule():
+    """Shared endpoints use the very same pixels, including both passing feet."""
+    poses = [('Front', 0, 0., i/32) for i in range(33)]
+    clips = {'Front': list(range(len(poses)))}
+    for sign in (-1, 1):
+        def sample(clip, ticks, end=False):
+            first = len(poses)
+            poses.extend((clip, sign, i/ticks, 0.) for i in range(1, ticks+int(end)))
+            return list(range(first, len(poses)))
+
+        turn = [0, *sample('TurnOut', 40, True)]
+        side = turn[-1]
+        lift = [side, *sample('Lift', 12)]
+        poses.append(('Stride', sign, 0., 0.))
+        stride = [len(poses)-1, *sample('Stride', 72)]
+        clips[str(sign)] = {
+            'TurnOut': turn, 'Lift': [*lift, stride[0]], 'Stride': stride,
+            'PlantLeft': [stride[0], *sample('PlantLeft', 18), side],
+            'PlantRight': [stride[36], *sample('PlantRight', 18), side],
+            'TurnIn': [side, *sample('TurnIn', 40), 0],
+        }
+    return clips, poses
+
+
+def _alpha(path, size):
+    image = bpy.data.images.load(str(path), check_existing=False)
+    try:
+        if tuple(image.size) != size or image.channels != 4:
+            raise ValueError(f'渲染尺寸或通道不符：{path}')
+        raw = np.empty(size[0]*size[1]*4, 'f')
+        image.pixels.foreach_get(raw)
+        return raw.reshape(size[1], size[0], 4)[::-1, :, 3].copy()
+    finally:
+        bpy.data.images.remove(image)
+
+
+def _boxes(alpha):
+    # Opaque even with closed eyes. Leave room for filtering and keep holes
+    # between the two moving legs instead of claiming the whole rectangle.
+    opaque = alpha >= .985
+    boxes = []
+    for top in range(40, 520, 20):
+        solid = opaque[top-4:top+24].all(axis=0)
+        runs = np.flatnonzero(np.diff(np.r_[False, solid, False])).reshape(-1, 2)
+        for x, end in runs.tolist():
+            if end-x >= 17 and x < 300 and end > 132:
+                boxes.append([x+4, top, end-x-8, 20])
+    if not any(x <= 216 < x+w and y == 280 for x, y, w, _ in boxes):
+        raise ValueError('腰部不透明命中断开')
+    return boxes
+
+
+def _draw(scene, path, blink=0, gaze=0, crop=False):
+    expression(scene, blink, gaze)
+    scene.render.use_border = scene.render.use_crop_to_border = crop
+    scene.render.filepath = str(path)
+    if bpy.ops.render.render(write_still=True) != {'FINISHED'}:
+        raise RuntimeError(f'未完成渲染：{path}')
+    return _alpha(path, (128, 80) if crop else (432, 576))
+
+
+def _frame(stage, fit, params, out, index):
+    scene = stage.scene
+    g = stage.pose(*params)
+    fit.check(g)
+    m = np.asarray(scene.camera.matrix_world.inverted())
+
+    def screen(p):
+        return (p @ m[:2, :3].T + 1000*m[:2, 3])*[576/2120, -576/2120] + [216, 288]
+
+    body = _draw(scene, out / f'{index}.png')
+    if np.any(body[[0, -1]]) or np.any(body[:, [0, -1]]):
+        raise ValueError(f'身体超出画布：{index}')
+    base = _world(stage.face)
+    expression(scene, 1)
+    closed = _world(stage.face)
+    moved = np.linalg.norm(closed-base, axis=1) > .01
+    eyes = screen(np.vstack([base[moved], closed[moved]]))
+    center = np.rint((eyes.max(0)+eyes.min(0))/2).astype(int)
+    if np.any(np.abs(eyes-center) > [56, 32]):
+        raise ValueError(f'眼部裁片不足：{index}')
+    x, y = (center-[64, 40]).tolist()
+    # Blender floors both limits after conversion to single precision.
+    r = scene.render
+    r.border_min_x, r.border_max_x = (x+.01)/432, (x+128+.01)/432
+    r.border_min_y, r.border_max_y = (576-y-80+.01)/576, (576-y+.01)/576
+    patch = body[y:y+80, x:x+128]
+    for face, values in EYES.items():
+        alpha = _draw(scene, out / f'{index}-{face}.png', *values, crop=True)
+        np.minimum(patch, alpha, out=patch)
+    expression(scene)
+    shoulders = screen(g.chest(np.array([0, 28, 1307.2])))
+    tail = screen(g.trunk(np.array([[0, 28, 900.]]))[0])
+    soles = [] if g.sit else [
+        [*screen(leg.anchor).round(5).tolist(), round(leg.lift, 4)]
+        for leg in g.step.legs.values()]
+    return dict(eye=[x, y], shoulders=shoulders.round(3).tolist(), tail=tail.round(3).tolist(),
+                soles=soles, boxes=_boxes(body))
+
+
+def _signature(model_hash, lune):
+    root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256(model_hash.encode() + bpy.app.build_hash)
+    for path in [lune, *sorted(root.rglob('*.py'))]:
+        with path.open('rb') as f:
+            digest.update(hashlib.file_digest(f, 'sha256').digest())
+    return digest.hexdigest()
+
+
+def _seal(folder, index, pose):
+    digest = hashlib.sha256(json.dumps([index, pose], sort_keys=True).encode())
+    for name in _names(index):
+        path = folder / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f'动作图不是常规文件：{path}')
+        with path.open('rb') as f:
+            digest.update(hashlib.file_digest(f, 'sha256').digest())
+    return digest.hexdigest()
+
+
+def _names(index):
+    return [f'{index}.png', *(f'{index}-{key}.png' for key in EYES)]
+
+
+def bake(stage, out, model_hash, lune, reuse):
+    """A completed pose can be verified and copied into a new run, never overwritten."""
+    check_joins(stage)
+    fit = Fit(stage)
+    clips, params = schedule()
+    signature = _signature(model_hash, lune)
+    poses, seals = [], []
+    if reuse:
+        progress = reuse / 'progress.jsonl'
+        if progress.is_symlink():
+            raise ValueError('需要常规进度文件')
+        with progress.open(encoding='utf-8') as f:
+            if json.loads(f.readline()) != signature:
+                raise ValueError('复用目录的模型、Blender 或配方不一致')
+            for i, line in enumerate(f):
+                pose, seal = json.loads(line)
+                if i >= len(params) or _seal(reuse, i, pose) != seal:
+                    raise ValueError(f'复用姿态校验失败：{i}')
+                poses.append(pose)
+                seals.append(seal)
+    out.mkdir(parents=True)
+    with (out / 'progress.jsonl').open('x', encoding='utf-8') as f:
+        print(json.dumps(signature), file=f, flush=True)
+        for i, args in enumerate(params):
+            if i < len(poses):
+                for name in _names(i):
+                    shutil.copyfile(reuse / name, out / name)
+            else:
+                print(f'姿态 {i+1}/{len(params)}：{args}', flush=True)
+                poses.append(_frame(stage, fit, args, out, i))
+            seal = _seal(out, i, poses[i])
+            if i < len(seals) and seal != seals[i]:
+                raise ValueError(f'复用姿态已变更：{i}')
+            print(json.dumps([poses[i], seal]), file=f, flush=True)
+    manifest = dict(clips=clips, poses=poses)
+    (out / 'motion.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')
