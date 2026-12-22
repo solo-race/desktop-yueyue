@@ -102,7 +102,7 @@ function eye(frame, x, blink) {
     const sample = {...frame, pose: {...frame.pose, eyes: {x}, blink}};
     const image = renderer.prepare(sample);
     const {eye: [ex, ey], crop: [left, top]} = renderer.atlas.poses[image.index];
-    const data = image.pixels.get_data();
+    const data = image.face ? image.pixels : image.pixels.get_data();
     let weight = 0;
     let sum = 0;
     for (let row = 0; row < 80; row++) {

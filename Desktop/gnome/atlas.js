@@ -81,11 +81,12 @@ export class Atlas {
             if (face) {
                 const pos = offset + size + EYES.indexOf(face) * PATCH;
                 const patch = GLib.Bytes.new_from_bytes(this._bytes, pos, PATCH).get_data();
-                const body = pixels.get_data();
+                // get_data() 给出可写副本。直接把 Uint8Array 交给 GI 的 GBytes
+                // 入参，避免每换一张图再分配一整帧等待 GC 的原生缓冲区。
+                pixels = pixels.get_data();
                 for (let row = 0; row < 80; row++)
-                    body.set(patch.subarray(row * 512, (row + 1) * 512),
+                    pixels.set(patch.subarray(row * 512, (row + 1) * 512),
                         ((ey - y + row) * w + ex - x) * 4);
-                pixels = GLib.Bytes.new(body);
             }
             this._lastIndex = index;
             this._lastFace = face;
