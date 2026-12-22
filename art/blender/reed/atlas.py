@@ -17,7 +17,14 @@ EYES = {'half': (.55, 0), 'blink': (1, 0), 'left': (0, -1), 'right': (0, 1)}
 def schedule():
     """Shared endpoints use the very same pixels, including both passing feet."""
     poses = [('Front', 0, 0., i/32) for i in range(33)]
-    clips = {'Front': list(range(len(poses)))}
+    # Units of 1/24 of a cruise tick. A 12-tick linear acceleration integrates
+    # to i²/24 ticks; brake towards either passing foot on the same curve.
+    cycle = 72 * 24
+    ticks = list(range(0, cycle, 24))
+    for i in range(1, 12):
+        ticks.extend((i*i, cycle//2 - i*i, cycle - i*i))
+    ticks.sort()
+    clips = {'Front': list(range(len(poses))), 'StrideTicks': ticks}
     for sign in (-1, 1):
         def sample(clip, ticks, end=False):
             first = len(poses)
@@ -27,12 +34,13 @@ def schedule():
         turn = [0, *sample('TurnOut', 40, True)]
         side = turn[-1]
         lift = [side, *sample('Lift', 12)]
-        poses.append(('Stride', sign, 0., 0.))
-        stride = [len(poses)-1, *sample('Stride', 72)]
+        first = len(poses)
+        poses.extend(('Stride', sign, tick/cycle, 0.) for tick in ticks)
+        stride = list(range(first, len(poses)))
         clips[str(sign)] = {
             'TurnOut': turn, 'Lift': [*lift, stride[0]], 'Stride': stride,
             'PlantLeft': [stride[0], *sample('PlantLeft', 18), side],
-            'PlantRight': [stride[36], *sample('PlantRight', 18), side],
+            'PlantRight': [stride[ticks.index(cycle//2)], *sample('PlantRight', 18), side],
             'TurnIn': [side, *sample('TurnIn', 40), 0],
         }
     return clips, poses

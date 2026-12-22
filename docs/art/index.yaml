@@ -20,8 +20,8 @@ desktop_sprites:
   bake: art/blender/reed/atlas.py
   inputs: [reed-shoulder, lune-shoes]
   expressions: [open, half, blink, left, right]
-  poses: 425
-  samples: {Front: 33, TurnOut: 41, Lift: 13, Stride: 72, PlantLeft: 19, PlantRight: 19, TurnIn: 41}
+  poses: 491
+  samples: {Front: 33, TurnOut: 41, Lift: 13, Stride: 105, PlantLeft: 19, PlantRight: 19, TurnIn: 41}
 materials:
   library: art/blender/materials/recipe/__init__.py
   presets: art/blender/materials/design/presets.json
