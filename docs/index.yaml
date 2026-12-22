@@ -7,6 +7,7 @@ documents:
   art: docs/art/index.yaml
   memory: docs/memory/index.yaml
   desktop_protocol: docs/desktop-protocol.md
+  ubuntu: docs/ubuntu.md
 modules:
   simulation:
     project: Yueyue/Yueyue.csproj
@@ -32,6 +33,13 @@ modules:
     sources:
       pipe: Desktop/Program.cs
       test: Desktop/test_protocol.py
+  gnome:
+    depends_on: [desktop]
+    sources:
+      frames: Desktop/gnome/pipe.js
+      renderer: Desktop/gnome/render.js
+      pipe_test: Desktop/tests/pipe.js
+      renderer_test: Desktop/tests/render.js
 commands:
   build: [dotnet, build, Check, -c, Release]
   test: [dotnet, run, --project, Check, -c, Release, --, test]
