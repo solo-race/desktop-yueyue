@@ -36,6 +36,9 @@ modules:
   gnome:
     depends_on: [desktop]
     sources:
+      extension: Desktop/gnome/extension.js
+      metadata: Desktop/gnome/metadata.json
+      package: Desktop/package.py
       frames: Desktop/gnome/pipe.js
       renderer: Desktop/gnome/render.js
       pipe_test: Desktop/tests/pipe.js
@@ -46,3 +49,4 @@ commands:
   demo: [dotnet, run, --project, Check, -c, Release, --, demo, --seed, "27"]
   build_desktop: [dotnet, build, Desktop, -c, Release]
   test_desktop: [python3, Desktop/test_protocol.py, -v]
+  package_gnome: [python3, Desktop/package.py]
