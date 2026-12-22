@@ -35,14 +35,20 @@ Cove 中本地追加的对象会保留来源路径（可能含 Windows 盘符）
 
 成功时第二个后台进程会重开 `Crescent-Arc-Reed-Shoulder.blend`，比对保存前签名并写出 `check.json`。可核对其中的 `sha256` 与本次输出、颈缝误差、眨眼、发束扫掠及 117 组避肩采样；采样姿态不写回文件。这个摘要标识本次候选，不替代清单中已选版本的哈希或人工造型验收。
 
-## 导出 Reed 桌宠表情
+## 导出 Reed × Lune 桌宠姿态
 
-上一步成功后，在仓库根执行：
+Reed 配方只负责头颈和发束，不能把赤脚的候选直接当成完整造型。另需已校验的 `local/input/crescent.blend`。在仓库根执行：
 
 ```sh
-python3 art/blender/sprites.py --candidate local/output/reed-ubuntu --out local/output/reed-sprites
+python3 art/blender/build.py lune-shoes
+python3 art/blender/sprites.py --candidate local/output/reed-ubuntu \
+  --lune local/output/lune-shoes/Lune-shoes.blend --out local/output/reed-lune
 ```
 
-[导出器](../../art/blender/sprites.py)默认使用上述两个目录，也接受 `--blender 可执行文件`。它将候选文件的 SHA-256 与同目录的 `check.json` 核对，匹配后用第 21 帧的正面正交相机，在内存中采样已检查过的眨眼和视线，不保存场景。输出必须是 `local/output/` 下、候选目录以外的新目录。失败时不得使用残留文件。
+[导出器](../../art/blender/sprites.py)默认使用上述路径，也接受 `--blender 可执行文件`。它核对 Reed 候选和同目录 `check.json` 的 SHA-256，重开检查独立的 Lune 鞋袜，再在第 21 帧试穿。保留选定的 `veil` 厚度和 3% 收口。输出必须是 `local/output/` 下、候选目录以外的新目录。失败时不得使用残留文件。
 
-四张私有 PNG 均为 432 × 576、8 位 RGBA，共用同一构图，脚底中心约在 (216, 537)（左上角为原点）。`open.png` 平视，`blink.png` 闭眼，`left.png` 和 `right.png` 按屏幕左右命名。仅在本机使用这些图片，不提交、分发模型或贴图；桌面运行不需要 Blender 或 Python。
+Lune 重开检查直接读取求值网格的面角、边和三角形，不在 Blender 5.3.1 后台把整套试装转为 BMesh。检查仍包括面面积、共边方向、袜口边界、鞋件有向体积和鞋带孔洞。
+
+[坐地试姿](../../art/blender/reed/seated.py)只处理内存里的求值副本：膝踝分段屈曲，鞋与足部一起转动，双腿并拢偏向一侧，三层裙摆向两边铺开，袖口、手和长发随之调整。正交相机略微俯视，按鞋底投影对齐地面。这是桌宠正面试姿，不保存场景，不替代静态试装或原模型验收。
+
+15 张本地 PNG 均为 432 × 576、8 位 RGBA，身体中线和地面锚点为 (216, 537)（左上角为原点）。站姿 `open.png` 平视，`blink.png` 闭眼，`left.png` 和 `right.png` 按屏幕左右命名；坐姿加 `sit-` 前缀。中间七张 `sit-1.png` 至 `sit-7.png` 按坐下顺序播放，起身时逆放。不要把坐姿切开或纵向压短。仅在本机使用这些图片，不提交、分发模型或贴图；桌面运行不需要 Blender 或 Python。

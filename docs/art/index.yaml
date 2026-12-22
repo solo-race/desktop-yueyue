@@ -9,6 +9,12 @@ commands:
   help: [python3, art/blender/build.py, --help]
   build: [python3, art/blender/build.py, "<recipe>"]
   reed_sprites: [python3, art/blender/sprites.py]
+desktop_sprites:
+  source: art/blender/sprites.py
+  poses: art/blender/reed/seated.py
+  inputs: [reed-shoulder, lune-shoes]
+  expressions: [open, blink, left, right]
+  transition_frames: 7
 materials:
   library: art/blender/materials/recipe/__init__.py
   presets: art/blender/materials/design/presets.json

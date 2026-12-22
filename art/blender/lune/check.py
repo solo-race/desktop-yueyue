@@ -1,7 +1,6 @@
 """Reopen and verify Lune, both standalone and appended to a C+ studio fitting."""
 import hashlib
 
-import bmesh
 import bpy
 import numpy as np
 from mathutils.bvhtree import BVHTree
@@ -84,6 +83,38 @@ def geometry(scene):
     return result
 
 
+def topology(name, data):
+    # Read the evaluated loops directly: converting these meshes to BMesh can
+    # crash Blender 5.3.1 during a background reopen, even via from_object().
+    xyz = fields(data.vertices, 'co', 3).reshape(-1, 3)
+    starts = fields(data.polygons, 'loop_start', 1, 'i')
+    v = fields(data.loops, 'vertex_index', 1, 'i')
+    e = fields(data.loops, 'edge_index', 1, 'i')
+    edges = fields(data.edges, 'vertices', 2, 'i').reshape(-1, 2)
+    assert np.all(np.bincount(v, minlength=len(xyz))), name
+    assert np.all(fields(data.polygons, 'area', 1) > 0), name
+    # Every shared edge must occur once per direction on its two faces.
+    end = np.roll(v, -1)
+    end[np.roll(starts, -1)-1] = v[starts]
+    a, b = edges[e].T
+    forward = (a == v) & (b == end)
+    assert np.all(forward | ((b == v) & (a == end))), name
+    count = np.bincount(e, minlength=len(edges))
+    assert np.all((count == 1) | (count == 2)), name
+    assert np.all(np.bincount(e, weights=forward)[count == 2] == 1), name
+    boundary = edges[count == 1]
+    if 'stocking.' in name:
+        assert len(boundary) and np.all(xyz[boundary, 2] > .6), name
+    else:
+        assert not len(boundary), name
+        triangles = fields(data.loop_triangles, 'vertices', 3, 'i').reshape(-1, 3)
+        a, b, c = xyz[triangles.T].astype(float)
+        assert np.sum(a*np.cross(b, c)) > 0, name  # six times the signed volume
+    if 'bar.' in name:
+        # A closed strap with three punched holes: Euler characteristic -4.
+        assert len(xyz)-len(edges)+len(starts) == -4, name
+
+
 def pieces():
     graph = bpy.context.evaluated_depsgraph_get()
     used, packed = set(), set()
@@ -94,7 +125,7 @@ def pieces():
         count += 1
         data = ob.evaluated_get(graph).data
         faces += len(data.polygons)
-        fields(data.vertices, 'co', 3)
+        topology(ob.name, data)
         for uv in data.uv_layers:
             fields(uv.uv, 'vector', 2)
         for index in np.unique(fields(data.polygons, 'material_index', 1, 'i')):
@@ -110,21 +141,6 @@ def pieces():
                     assert image.packed_file and image.packed_file.size
                     assert image.colorspace_settings.name == 'Non-Color'
                     packed.add(image.name)
-        bm = bmesh.new()
-        bm.from_mesh(data)
-        assert all(v.link_faces for v in bm.verts), ob.name
-        assert all(f.calc_area() > 0 for f in bm.faces), ob.name
-        assert all(e.is_contiguous for e in bm.edges if e.is_manifold), ob.name
-        boundary = [e for e in bm.edges if not e.is_manifold]
-        if 'stocking.' in ob.name:
-            assert boundary and all(e.is_boundary and min(v.co.z for v in e.verts) > .6
-                                    for e in boundary), ob.name
-        else:
-            assert not boundary and bm.calc_volume(signed=True) > 0, ob.name
-        if 'bar.' in ob.name:
-            # A single closed strap with three punched holes: Euler characteristic -4.
-            assert len(bm.verts)-len(bm.edges)+len(bm.faces) == -4
-        bm.free()
     assert not bpy.data.libraries
     assert (count, faces, len(used), len(packed)) == (40, 426994, 13, 4)
     print('Lune:', count, 'meshes,', faces, 'evaluated faces,', len(used), 'materials,',

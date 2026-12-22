@@ -7,13 +7,17 @@ import subprocess
 import sys
 
 
-def render(candidate, out):
+def render(candidate, lune, out):
     import bpy
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from build import require_background
     require_background()
+    from lune.check import check_standalone
+    from lune.recipe import knit
+    from lune.study import append_lune, mask_legs, studio_bounce
     from reed import NAME, opened
+    from reed.seated import sit
     from reed.validation import expression
 
     model = candidate / NAME
@@ -22,8 +26,13 @@ def render(candidate, out):
         digest = hashlib.file_digest(f, "sha256").hexdigest()
     if not isinstance(report, dict) or report.get("sha256") != digest:
         raise ValueError(f"{NAME} 与本次重开验证的 check.json 不符")
+    check_standalone(opened(lune))
     scene = opened(model)
+    append_lune(scene, lune, knit.DEFAULT_GRADE)
+    mask_legs(scene.objects['BaseMesh'])
+    studio_bounce(scene)
     scene.camera = scene.objects["Study · fixed orthographic"]
+    scene.camera.location.z = .895  # Put the Lune sole, not the bare foot, at row 537.
     r = scene.render
     r.resolution_x, r.resolution_y, r.resolution_percentage = 432, 576, 100
     r.film_transparent = True
@@ -31,28 +40,39 @@ def render(candidate, out):
     r.image_settings.color_mode = "RGBA"
     r.image_settings.color_depth = "8"
     out.mkdir(parents=True)
-    for name, blink, gaze in (("open", 0, 0), ("blink", 1, 0), ("left", 0, -1), ("right", 0, 1)):
+
+    def draw(name, blink=0, gaze=0):
         expression(scene, blink, gaze)
         path = out / f"{name}.png"
         r.filepath = str(path)
         if bpy.ops.render.render(write_still=True) != {"FINISHED"} or not path.stat().st_size:
             raise RuntimeError(f"未完成渲染：{path}")
 
+    faces = (("open", 0, 0), ("blink", 1, 0), ("left", 0, -1), ("right", 0, 1))
+    for name, blink, gaze in faces:
+        draw(name, blink, gaze)
+    for step in sit(scene):
+        if step < 8:
+            draw(f"sit-{step}")
+    for name, blink, gaze in faces:
+        draw(f"sit-{name}", blink, gaze)
+
 
 def main():
     from build import LOCAL, background_command
 
     root = LOCAL / "output"
-    parser = argparse.ArgumentParser(description="从已重开验证的 Reed-Shoulder 候选导出四张桌宠表情。")
+    parser = argparse.ArgumentParser(description="为 Reed-Shoulder 试穿 Lune 鞋袜，导出站姿、坐姿和过渡表情。")
     parser.add_argument("--candidate", type=Path, default=root / "reed-ubuntu", help="候选目录（默认 local/output/reed-ubuntu）")
-    parser.add_argument("--out", type=Path, default=root / "reed-sprites", help="新目录（默认 local/output/reed-sprites）")
+    parser.add_argument("--lune", type=Path, default=root / "lune-shoes/Lune-shoes.blend", help="lune-shoes 配方生成的独立鞋袜文件")
+    parser.add_argument("--out", type=Path, default=root / "reed-lune", help="新目录（默认 local/output/reed-lune）")
     parser.add_argument("--blender", default="blender", help="Blender 可执行文件路径")
     args = parser.parse_args()
-    candidate, out = args.candidate.resolve(), args.out.resolve()
-    if out.exists() or out.is_relative_to(candidate) or not out.is_relative_to(root):
+    candidate, lune, out = args.candidate.resolve(), args.lune.resolve(), args.out.resolve()
+    if out.exists() or out.is_relative_to(candidate) or out.is_relative_to(lune.parent) or not out.is_relative_to(root):
         parser.error("请用 --out 指定 local/output 下、候选目录以外的新目录")
     command = background_command(args.blender, __file__)
-    result = subprocess.run([*command, candidate, out])
+    result = subprocess.run([*command, candidate, lune, out])
     if result.returncode:
         sys.exit(f"表情导出失败，Blender 退出码 {result.returncode}")
     print(f"本地桌宠表情：{out}")
