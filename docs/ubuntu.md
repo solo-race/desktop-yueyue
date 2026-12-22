@@ -61,6 +61,16 @@ gjs -m Desktop/tests/render.js local/output/ubuntu-motion local/output/ubuntu-mo
 
 最后的预览目录可省略；指定时必须用新目录。测试用未压缩目录内的模拟进程在负数、非整数原点回放双向行程及抓放，检查支撑点、鞋底、手动打断后的着地、坐下和起身，并在 1×、2× 像素密度下绘制各姿态，核对眼神、眨眼、命中透明度和模拟边界。对照 `TurnOut-1-0.5@2x.png`、`Stride--1-0.25@2x.png`、`Stride--1-0.75@2x.png` 和 `Seated-32@2x.png` 看摆臂、衣发与鞋袜。这些是离屏回帧，不是桌面截图。
 
+### 连续动作预览
+
+如需逐帧看转身和步态，再准备 PangoCairo、中文字体、GStreamer 1.0 的 `gst-launch-1.0`、`rawvideoparse`、`videoconvert`、`x264enc` 和 `mp4mux`。从仓库根执行：
+
+```sh
+gjs -m Desktop/tests/reel.js local/output/ubuntu-motion local/output/motion-draft
+```
+
+新目录里有十帧对照图 `Reed-motion.png` 和 30 秒的 `Reed-motion.mp4`。图上编号是模拟步号。视频前 15 秒固定机位，原速看左右两段完整行程；15 秒起慢放左转、起步，22 秒起慢放右行、收步与转回。跟拍的两栏是同一帧，地面每小格 10 个逻辑像素，方便比对鞋底和支撑面。取样率为模拟的 60 Hz，不代表 Shell 的显示帧率。预览只保留在本地。
+
 ## Wayland 实机验收
 
 离屏测试不能证明 Shell 已加载扩展或正确派发鼠标事件。请在 Ubuntu amd64 的 GNOME 50 Wayland 会话中单独核对：

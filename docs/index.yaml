@@ -49,6 +49,7 @@ modules:
       pipe_test: Desktop/tests/pipe.js
       renderer_test: Desktop/tests/render.js
       offline_replay: Desktop/tests/studio.js
+      motion_preview: Desktop/tests/reel.js
 commands:
   build: [dotnet, build, Check, -c, Release]
   test: [dotnet, run, --project, Check, -c, Release, --, test]
