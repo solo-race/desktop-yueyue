@@ -1,18 +1,24 @@
-// gjs -m Desktop/tests/render.js local/output/reed-lune [新预览目录]
+// gjs -m Desktop/tests/render.js local/output/ubuntu-motion [新预览目录]
 import Cairo from 'cairo';
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
-import {Renderer, WIDTH, HEIGHT, FOOT_X, FOOT_Y} from '../gnome/render.js';
+import {Renderer, WIDTH, HEIGHT, paintTail} from '../gnome/render.js';
+import {paintBody, replay} from './studio.js';
 
-const [sprites, previews] = ARGV;
-const renderer = new Renderer(sprites);
+const [root, previews] = ARGV;
+const renderer = new Renderer(`${root}/sprites`);
 if (previews)
     Gio.File.new_for_path(previews).make_directory(null);
 
-// 独立对照 Simulation.HitTest；矩形每一行的左右边界都必须落在模拟身体内。
-function hit(x, y) {
-    x = (x - FOOT_X) / 240;
-    y = (y - FOOT_Y) / 240;
+function require(ok, message) {
+    if (!ok)
+        throw new Error(message);
+}
+
+// 独立对照 Simulation.HitTest，以负原点工作区中的真实脚下锚点为准。
+function hit(u, v) {
+    const x = u / 240;
+    const y = v / 240;
     return (x / .23) ** 2 + ((y + .76) / .24) ** 2 <= 1 ||
         (x / .2) ** 2 + ((y + .42) / .26) ** 2 <= 1 ||
         (Math.abs(x) < .14 && y >= -.26 && y <= 0);
@@ -20,149 +26,177 @@ function hit(x, y) {
 
 let count = 0;
 let minAlpha = 255;
-function verify(frame, name, scale = 1) {
+function verify(frame, image, scale, name) {
     const width = WIDTH * scale;
     const height = HEIGHT * scale;
     const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, width, height);
     surface.setDeviceScale(scale, scale);
     const cr = new Cairo.Context(surface);
-    renderer.draw(cr, frame);
-    cr.$dispose();
-    if (previews && name)
-        surface.writeToPNG(`${previews}/${name}.png`);
-    const rgba = Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height).get_pixels();
-    const alpha = (x, y) => rgba[(y * width + x) * 4 + 3];
-    const boxes = renderer.pickBoxes(frame);
-    const heartX = Math.round((FOOT_X + frame.pose.tail.heart.x - frame.feet.x) * scale);
-    const heartY = Math.round((FOOT_Y + frame.pose.tail.heart.y - frame.feet.y) * scale);
+    const pixels = () => Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height).get_pixels();
+
+    // 尾尖在身后时可能被裙子挡住，先独立检查，再从命中测试里完全剔除尾巴。
+    paintTail(cr, frame, image);
     const {heart, p15} = frame.pose.tail;
-    const tangent = Math.atan2(heart.y - p15.y, heart.x - p15.x);
-    const tipX = Math.round(heartX + Math.cos(tangent) * 6 * scale);
-    const tipY = Math.round(heartY + Math.sin(tangent) * 6 * scale);
-    const tip = (tipY * width + tipX) * 4;
-    if (alpha(tipX, tipY) < 240 || rgba[tip] + rgba[tip + 1] + rgba[tip + 2] > 6)
-        throw new Error('尾尖应沿末节延伸成实心黑色心形');
-    if (alpha(0, 0) !== 0 || alpha(heartX, heartY) < 240 ||
-        !boxes.some(([x, y, w, h]) => x < FOOT_X && x + w > FOOT_X && y <= 141 && y + h > 141))
-        throw new Error('透明背景、尾尖位置或身体中心命中有误');
-    for (const [x, y, w, h] of boxes) {
-        for (let row = Math.floor(y * scale); row < (y + h) * scale; row++) {
-            const top = row / scale;
-            const bottom = (row + 1) / scale;
-            if (!hit(x, top) || !hit(x + w, top) || !hit(x, bottom) || !hit(x + w, bottom))
-                throw new Error(`模拟未命中 ${frame.activity} ${frame.progress} @ ${x},${row}`);
-            for (let col = Math.floor(x * scale); col < (x + w) * scale; col++) {
-                minAlpha = Math.min(minAlpha, alpha(col, row));
-                if (minAlpha < 224)
-                    throw new Error(`透明处命中 ${frame.activity} ${frame.progress} @ ${col},${row}: ${minAlpha}`);
+    const angle = Math.atan2(heart.y - p15.y, heart.x - p15.x);
+    const col = Math.floor((heart.x + image.tailX + 6 * Math.cos(angle)) * scale);
+    const row = Math.floor((heart.y + image.tailY + 6 * Math.sin(angle)) * scale);
+    const tip = (row * width + col) * 4;
+    const tail = pixels();
+    require(tail[tip + 3] >= 240 && tail[tip] + tail[tip + 1] + tail[tip + 2] <= 6,
+        `心形尾尖断开：${frame.step} / ${image.index}`);
+    cr.setOperator(Cairo.Operator.CLEAR);
+    cr.paint();
+    cr.setOperator(Cairo.Operator.OVER);
+    paintBody(cr, image);
+    const rgba = pixels();
+    if (previews && name) {
+        cr.setOperator(Cairo.Operator.DEST_OVER);
+        paintTail(cr, frame, image);
+        surface.writeToPNG(`${previews}/${name}@${scale}x.png`);
+    }
+    cr.$dispose();
+    surface.finish();
+
+    const fx = frame.feet.x - image.left;
+    const fy = frame.feet.y - image.top;
+    require(rgba[3] === 0 && image.boxes.some(([x, y, w, h]) =>
+        x <= fx && x + w > fx && y <= fy - 115 && y + h > fy - 115),
+    `透明背景或身体中心命中错误：${image.index}`);
+    for (const [x, y, w, h] of image.boxes) {
+        for (let r = Math.floor(y * scale); r < (y + h) * scale; r++) {
+            for (const u of [Math.floor(x * scale), Math.ceil((x + w) * scale)]) {
+                require(hit(u / scale - fx, r / scale - fy) && hit(u / scale - fx, (r + 1) / scale - fy),
+                    `命中外溢：${image.index} @ ${u},${r}`);
             }
+            for (let c = Math.floor(x * scale); c < (x + w) * scale; c++)
+                minAlpha = Math.min(minAlpha, rgba[(r * width + c) * 4 + 3]);
+            require(minAlpha >= 224, `透明处命中：${image.index} @ ${x},${r}，alpha=${minAlpha}`);
         }
+    }
+
+    // 从裙腰下方到鞋底必须行行相连。只计身体本身，脚下只计深色鞋。
+    if (scale === 1) {
+        const floor = Math.floor(fy);
+        const tread = row => rgba.subarray(row * width * 4, (row + 1) * width * 4)
+            .some((v, i) => i % 4 === 3 && v > 16);
+        require(tread(floor - 1) && !tread(floor + 1), `落脚线错误：${image.index}`);
+        for (let r = floor - 100; r <= floor - 3; r++) {
+            let span = 0;
+            for (let c = 145; c <= 271; c++) {
+                const at = (r * width + c) * 4;
+                if (rgba[at + 3] > 200 && (r < floor - 3 || rgba[at] < 110))
+                    span++;
+            }
+            require(span >= (image.index <= 32 ? 8 : 4), `裙摆、腿或鞋底断开：${image.index} @ ${r}`);
+        }
+        const sole = dx => rgba[((floor - 4) * width + Math.round(fx) + dx) * 4 + 3];
+        if (image.index === 0)
+            require(sole(-11) > 225 && sole(11) > 225, '站姿鞋底未在中线两侧');
+        if (image.index === 32)
+            require(sole(-11) < 10 && sole(34) > 225, '坐姿未收脚');
     }
     count++;
-    return rgba;
 }
 
-// 固定头部，测同一只眼虹膜红色的重心与强度；翻身不能把屏幕左右颠倒。
 function eye(frame, x, blink) {
-    frame.pose = {...frame.pose, eyes: {x}, blink};
-    const rgba = verify(frame, `eye-${frame.activity}-${frame.facing}-${x}-${blink}`);
-    const y = frame.activity === 'Seated' ? 143 : 55;
+    const sample = {...frame, pose: {...frame.pose, eyes: {x}, blink}};
+    const image = renderer.prepare(sample);
+    const {eye: [ex, ey], crop: [left, top]} = renderer.atlas.poses[image.index];
+    const data = image.pixels.get_data();
     let weight = 0;
-    let total = 0;
-    for (let row = y - 6; row < y + 6; row++) {
-        for (let col = 192; col < 205; col++) {
-            const i = (row * WIDTH + col) * 4;
-            const red = Math.max(0, rgba[i] - rgba[i + 1] - 40);
+    let sum = 0;
+    for (let row = 0; row < 80; row++) {
+        for (let col = 0; col < 128; col++) {
+            const i = ((ey - top + row) * image.width + ex - left + col) * 4;
+            const red = Math.max(0, data[i] - data[i + 1] - 40) * data[i + 3];
+            sum += red * col;
             weight += red;
-            total += red * col;
         }
     }
-    return {center: total / weight, weight};
+    require(renderer.prepare(sample).pixels === image.pixels, '同一画面不应重复装配');
+    return {weight, center: sum / weight};
 }
 
-// 同一批真实回帧在两种设备密度下仍用逻辑坐标命中。同步回放只用于离屏测试。
-const dll = Gio.File.new_for_uri(import.meta.url).get_parent()
-    .resolve_relative_path('../bin/Release/net10.0/Desktop.dll');
-const area = {x: -1280, y: 0, width: 1280, height: 720};
-const drag = [[0], [40_000, 'Down', -640, 600], [200_000, 'Move', -560, 380],
-    [150_000, 'Up', -560, 380], [250_000], [250_000], [250_000]];
-const lines = drag.map(([elapsedUs, kind, x, y]) => JSON.stringify({
-    elapsedUs, area, inputs: kind ? [{offsetUs: elapsedUs, kind, x, y}] : [],
-}));
-// 快进到第一次休息前，再以桌面帧率回放完整的屈膝、停留和起身。
-for (const [n, elapsedUs] of [[100, 250_000], [200, 33_333]])
-    lines.push(...Array(n).fill(JSON.stringify({elapsedUs, area, inputs: []})));
-const child = Gio.Subprocess.new(['/usr/bin/dotnet', dll.get_path()],
-    Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
-const [, output] = child.communicate_utf8(lines.join('\n') + '\n', null);
-if (!child.get_successful())
-    throw new Error('模拟回放失败，请先构建 Desktop Release');
-const replay = output.trimEnd().split('\n').map(line => JSON.parse(line));
-const frames = replay.slice(0, drag.length);
-if (frames.map(f => f.activity).join() !== 'Idle,Held,Held,Falling,Falling,Landing,Idle')
-    throw new Error('拎起、放下、着地和恢复动作不符');
-for (const [index, frame] of frames.entries()) {
-    verify(frame);
-    verify(frame, `drag-${index}-${frame.activity}@2x`, 2);
+function expressions(frame) {
+    const [left, open, right] = [-1, 0, 1].map(x => eye(frame, x, 0));
+    const closed = eye(frame, 0, 1);
+    const half = eye(frame, 0, .55);
+    require(left.center < open.center && open.center < right.center &&
+        closed.weight < open.weight / 2 && closed.weight < half.weight && half.weight < open.weight,
+    `眼神方向或眨眼不符：${JSON.stringify(frame.pose.travel)}`);
 }
 
-// 站立时两只鞋分居中线两侧，坐下后屈膝并向右侧收脚。每一行都必须连到鞋底。
+// 滚过前脚掌时更换受力点，只有同一只脚上的同一材料点才应固定在桌面上。
+const last = [null, null];
+let locks = 0;
+let drift = 0;
+function support(frame, image) {
+    const {clip, direction, phase} = frame.pose.travel;
+    const {crop, soles} = renderer.atlas.poses[image.index];
+    for (const [i, [x, y, lift]] of soles.entries()) {
+        const loaded = frame.contact === 'Both' || frame.contact === ['Left', 'Right'][i];
+        require((lift === 0) === loaded, `支撑脚不符：${frame.step} / ${image.index}`);
+        if (!loaded) {
+            last[i] = null;
+            continue;
+        }
+        const ground = image.top + image.y + (y - crop[1]) * image.sy;
+        const world = image.left + image.x + (x - crop[0]) * image.sx;
+        const age = (Math.round(phase * 72) / 72 + (i ? .8 : .3)) % 1;
+        const point = clip !== 'Stride' ? 'ball' : age < .18 ? 'heel' : age <= .36 ? 'ball' : 'toe';
+        // 鞋头向上弯：平踏时这颗材料点比实际最低的鞋底高约 0.91 像素。
+        require(ground - frame.feet.y < .001 && frame.feet.y - ground < (point === 'toe' ? 1 : .05),
+            `鞋底支点越界：${frame.step} / ${point}`);
+        if (last[i]?.point === point && last[i].direction === direction) {
+            drift = Math.max(drift, Math.abs(world - last[i].world));
+            require(drift < .001, `支撑点滑动：${frame.step} / ${image.index} / ${drift}`);
+            locks++;
+        }
+        last[i] = {point, world, direction};
+    }
+}
+
+const area = {x: -1280.25, y: -53.25, width: 1280, height: 720};
+const drag = [[0], [40_000, 'Down', -640, 550], [200_000, 'Move', -560, 330],
+    [150_000, 'Up', -560, 330], [250_000], [250_000], [250_000]];
+const frames = replay(root, area, drag);
+require(frames.map(f => f.activity).join() === 'Idle,Held,Held,Falling,Falling,Landing,Idle',
+    '拎起、放下、着地和恢复动作不符');
+for (const [i, frame] of frames.entries()) {
+    for (const scale of [1, 2])
+        verify(frame, renderer.prepare(frame), scale, `drag-${i}-${frame.activity}`);
+}
+
+// 以 60 Hz 走完两个方向、两种收步和坐下起身；所有帧测落脚，每张不同姿态实绘 1× 和 2×。
+const ticks = Array.from({length: 3800}, (_, i) => [[16667, 16667, 16666][i % 3]]);
+const journey = replay(root, {...area, width: 900}, ticks);
+const seen = new Set();
 const down = new Set();
 const up = new Set();
-for (const frame of replay.slice(-200)) {
-    const {activity, progress} = frame;
-    if (!['SittingDown', 'Seated', 'StandingUp'].includes(activity))
+for (const frame of journey) {
+    const {activity, progress, pose: {travel: {clip, direction}}} = frame;
+    const image = renderer.prepare(frame);
+    if (clip === 'Front')
+        last.fill(null);
+    else
+        support(frame, image);
+    if (activity === 'SittingDown' || activity === 'StandingUp') {
+        const expected = Math.round(32 * (activity === 'SittingDown' ? progress : 1 - progress));
+        require(image.index === expected, '屈膝或起身进度不符');
+        (activity === 'SittingDown' ? down : up).add(image.index);
+    }
+    if (seen.has(image.index))
         continue;
-    const index = activity === 'Seated' ? 8 :
-        Math.round(8 * (activity === 'SittingDown' ? progress : 1 - progress));
-    const seen = activity === 'StandingUp' ? up : down;
-    const name = !seen.has(index) && `${activity}-${index}`;
-    seen.add(index);
-    const pixels = verify(frame, name);
-    if (name)
-        verify(frame, `${name}@2x`, 2);
-    for (let y = 155; y <= FOOT_Y - 3; y++) {
-        let width = 0;
-        for (let x = FOOT_X - 48; x <= FOOT_X + 48; x++) {
-            const offset = (y * WIDTH + x) * 4;
-            if (pixels[offset + 3] > 200 && (y < FOOT_Y - 3 || pixels[offset] < 110))
-                width++;
-        }
-        if (width < 8)
-            throw new Error(`裙摆、双腿或鞋底断开：${activity} ${index} @ ${y}`);
-    }
-    const alphaAtSole = dx => pixels[((FOOT_Y - 4) * WIDTH + FOOT_X + dx) * 4 + 3];
-    if ((index === 0 && (alphaAtSole(-11) < 225 || alphaAtSole(11) < 225)) ||
-        (index === 8 && (alphaAtSole(-11) > 10 || alphaAtSole(34) < 225)))
-        throw new Error('站姿或坐姿的鞋底未落在预期位置');
+    seen.add(image.index);
+    const phase = clip === 'Stride' ? Math.round(progress * 72) / 72 : progress;
+    const name = [0, 8, 16, 24, 32].includes(image.index) ? `${activity}-${image.index}` :
+        clip !== 'Front' && [0, .25, .5, .75].includes(phase) && `${clip}-${direction}-${phase}`;
+    for (const scale of [1, 2])
+        verify(frame, image, scale, name);
+    if (clip === 'Front' || clip === 'Stride' || clip === 'Lift')
+        expressions(frame);
 }
-if (down.size !== 9 || up.size !== 9)
-    throw new Error('未完整走过坐下与起身的九个姿态');
-
-// 负原点、两种朝向与最远视线，覆盖跨步、变高、落地的整个周期。
-for (const facing of [-1, 1]) {
-    const {feet, pose} = frames[0];
-    const tail = {};
-    for (const [key, point] of Object.entries(pose.tail))
-        tail[key] = {x: feet.x + (point.x - feet.x) * facing, y: point.y};
-    const still = {feet, facing, activity: 'Idle', progress: 0, step: 0, pose: {tail, head: {x: 0, y: 0}}};
-    const seated = replay.find(f => f.activity === 'Seated');
-    for (const sample of [still, {...seated, facing}]) {
-        const [left, open, right] = [-1, 0, 1].map(x => eye(sample, x, 0));
-        if (!(left.center < open.center && open.center < right.center && eye(sample, 0, 1).weight < open.weight / 2))
-            throw new Error(`${sample.activity} 眼神方向或眨眼有误`);
-    }
-    for (const activity of ['Idle', 'Walking', 'Landing', 'SittingDown', 'Seated', 'StandingUp']) {
-        for (let i = 0; i <= 16; i++) {
-            const progress = i / 16;
-            const head = {x: i ? facing : 0, y: i % 2 ? -1 : 1};
-            const pose = {head, eyes: head, blink: i === 16 ? 1 : 0, tail, attentive: true};
-            const frame = {feet, facing, activity, progress, pose, step: i * 13, velocity: {x: 288 * facing}};
-            const preview = ['Idle', 'Walking', 'Landing'].includes(activity) &&
-                [0, 4, 8, 12, 16].includes(i) && `${activity}-${facing}-${i}`;
-            verify(frame, preview);
-        }
-    }
-}
-
-print(`${count} frames, all picks inside body, minimum opacity ${minAlpha}/255`);
+require(down.size === 27 && up.size === 32, '没有走完坐下与起身');
+require(locks > 1000, '没有检查完整行程的支撑点');
+require(seen.size === renderer.atlas.poses.length, `真实行程只有 ${seen.size} 个姿态`);
+print(`${count} renders, ${seen.size} poses, minimum pick alpha ${minAlpha}/255, ${locks} locks, max drift ${drift.toFixed(6)} px`);

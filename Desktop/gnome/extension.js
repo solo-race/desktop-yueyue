@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
@@ -9,26 +10,36 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {FramePipe} from './pipe.js';
-import {Renderer, WIDTH, HEIGHT, FOOT_X, FOOT_Y} from './render.js';
+import {Renderer, WIDTH, HEIGHT, paintTail} from './render.js';
 
 const Pet = GObject.registerClass(
-class YueyuePet extends St.DrawingArea {
+class YueyuePet extends St.Widget {
     _init(renderer, input) {
         super._init({
             width: WIDTH, height: HEIGHT, visible: false,
-            reactive: true, accessible_name: '月月',
+            reactive: true, accessible_name: '月月', layout_manager: new Clutter.FixedLayout(),
         });
         this._renderer = renderer;
         this._input = input;
         this._pressed = false;
-        this.connect('repaint', () => {
-            const cr = this.get_context();
+        this._tail = new St.DrawingArea({width: WIDTH, height: HEIGHT, reactive: false});
+        this._body = new Clutter.Actor({reactive: false,
+            content_gravity: Clutter.ContentGravity.RESIZE_FILL});
+        this._body.set_pivot_point(0, 0);
+        this._body.set_content_scaling_filters(Clutter.ScalingFilter.LINEAR, Clutter.ScalingFilter.LINEAR);
+        this.add_child(this._tail);
+        this.add_child(this._body);
+        this._tail.connect('repaint', actor => {
+            const cr = actor.get_context();
             try {
-                if (this.frame)
-                    renderer.draw(cr, this.frame);
+                if (this._image)
+                    paintTail(cr, this.frame, this._image);
             } finally {
                 cr.$dispose();
             }
+        });
+        this.connect('destroy', () => {
+            this._renderer = this._image = this._texture = null;
         });
 
         // 只接收本体的事件；按下后由 Clutter 保持该指针序列，不抢键盘或全局鼠标。
@@ -71,21 +82,35 @@ class YueyuePet extends St.DrawingArea {
     }
 
     display(frame, area) {
+        const image = this._renderer.prepare(frame);
+        if (this._image?.pixels !== image.pixels) {
+            const {pixels, width, height} = image;
+            this._image = null;
+            if (!this._texture) {
+                this._texture = St.ImageContent.new_with_preferred_size(width, height);
+                this._body.set_content(this._texture);
+            }
+            const context = global.stage.context.get_backend().get_cogl_context();
+            if (!this._texture.set_bytes(context, pixels, Cogl.PixelFormat.RGBA_8888,
+                width, height, width * 4))
+                throw new Error('月月姿态纹理上传失败');
+            this._body.set_size(width, height);
+        }
+        this._image = image;
         this.frame = frame;
-        this._boxes = this._renderer.pickBoxes(frame);
-        const x = Math.round(frame.feet.x) - FOOT_X;
-        const y = Math.round(frame.feet.y) - FOOT_Y;
-        this.set_position(x, y);
-        this.set_clip(area.x - x, area.y - y, area.width, area.height);
+        this.set_position(image.left, image.top);
+        this.set_clip(area.x - image.left, area.y - image.top, area.width, area.height);
+        this._body.set_scale(image.sx, image.sy);
+        this._body.set_translation(image.x, image.y, 0);
         this.show();
-        this.queue_repaint();
+        this._tail.queue_repaint();
     }
 
     vfunc_pick(context) {
-        if (!this.frame || !this.reactive || !this.should_pick(context))
+        if (!this._image || !this.reactive || !this.should_pick(context))
             return;
         const box = new Clutter.ActorBox();
-        for (const rect of this._boxes) {
+        for (const rect of this._image.boxes) {
             box.init_rect(...rect);
             this.pick_box(context, box);
         }

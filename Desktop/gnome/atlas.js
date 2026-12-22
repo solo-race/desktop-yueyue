@@ -1,0 +1,96 @@
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+
+export const EYES = ['half', 'blink', 'left', 'right'];
+const PATCH = 128 * 80 * 4;
+
+function regular(path) {
+    const info = Gio.File.new_for_path(path).query_info('standard::type',
+        Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
+    if (info.get_file_type() !== Gio.FileType.REGULAR)
+        throw new Error(`需要常规文件：${path}`);
+    return path;
+}
+
+function checkClips(clips) {
+    // 只在动作交界复用同一张图。校验每个索引，而不只验证各段长度。
+    let next = 0;
+    const run = n => Array.from({length: n}, () => next++);
+    const check = (actual, expected) => {
+        if (!Array.isArray(actual) || actual.length !== expected.length ||
+            expected.some((id, i) => id !== actual[i]))
+            throw new Error('动作帧序列或连接点不符');
+    };
+    check(clips.Front, run(33));
+    for (const sign of [-1, 1]) {
+        const track = clips[sign];
+        check(track.TurnOut, [0, ...run(40)]);
+        const side = next - 1;
+        check(track.Lift, [side, ...run(11), next]);
+        const stride = run(72);
+        check(track.Stride, stride);
+        check(track.PlantLeft, [stride[0], ...run(17), side]);
+        check(track.PlantRight, [stride[36], ...run(17), side]);
+        check(track.TurnIn, [side, ...run(39), 0]);
+    }
+    return next;
+}
+
+function inside(rect, [left, top, width, height]) {
+    const [x, y, w, h] = rect;
+    return rect.length === 4 && rect.every(Number.isInteger) && w > 0 && h > 0 &&
+        left <= x && top <= y && x + w <= left + width && y + h <= top + height;
+}
+
+function point([x, y]) {
+    return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < 432 && y >= 0 && y < 576;
+}
+
+export class Atlas {
+    constructor(directory) {
+        const [, bytes] = GLib.file_get_contents(regular(`${directory}/motion.json`));
+        const {clips, poses} = JSON.parse(new TextDecoder().decode(bytes));
+        if (!Array.isArray(poses) || poses.length !== checkClips(clips))
+            throw new Error('动作姿态数不符');
+        let offset = 0;
+        for (const [i, pose] of poses.entries()) {
+            const {crop, eye, boxes, tail, shoulders, soles} = pose;
+            if (!inside(crop, [0, 0, 432, 576]) || !inside([...eye, 128, 80], crop) ||
+                tail.length !== 2 || !point(tail) || shoulders.length !== 2 || !point(shoulders) ||
+                !boxes.length || !boxes.some(([x, y, w]) => y === 280 && x <= 216 && x + w > 216) ||
+                boxes.some(box => !inside(box, crop)) ||
+                soles.length !== (i > 0 && i < 33 ? 0 : 2) ||
+                soles.some(p => p.length !== 3 || !point(p) || !Number.isFinite(p[2]) || p[2] < 0))
+                throw new Error(`动作裁幅或附着点不符：${i}`);
+            pose.offset = offset;
+            offset += crop[2] * crop[3] * 4 + EYES.length * PATCH;
+        }
+        this._bytes = GLib.MappedFile.new(regular(`${directory}/pixels.rgba`), false).get_bytes();
+        if (this._bytes.get_size() !== offset)
+            throw new Error('动作像素文件长度不符');
+        this.clips = clips;
+        this.poses = poses;
+    }
+
+    // 只读映射。平视直接切片；换眼神时仅复制这一帧，不修改共享底图。
+    image(index, face) {
+        if (index !== this._lastIndex || face !== this._lastFace) {
+            const {offset, crop: [x, y, w, h], eye: [ex, ey]} = this.poses[index];
+            const size = w * h * 4;
+            let pixels = GLib.Bytes.new_from_bytes(this._bytes, offset, size);
+            if (face) {
+                const pos = offset + size + EYES.indexOf(face) * PATCH;
+                const patch = GLib.Bytes.new_from_bytes(this._bytes, pos, PATCH).get_data();
+                const body = pixels.get_data();
+                for (let row = 0; row < 80; row++)
+                    body.set(patch.subarray(row * 512, (row + 1) * 512),
+                        ((ey - y + row) * w + ex - x) * 4);
+                pixels = GLib.Bytes.new(body);
+            }
+            this._lastIndex = index;
+            this._lastFace = face;
+            this._image = pixels;
+        }
+        return this._image;
+    }
+}

@@ -41,11 +41,14 @@ modules:
       extension: Desktop/gnome/extension.js
       metadata: Desktop/gnome/metadata.json
       package: Desktop/package.py
+      pack_motion: Desktop/pack.js
+      atlas: Desktop/gnome/atlas.js
       frames: Desktop/gnome/pipe.js
       renderer: Desktop/gnome/render.js
       tail: Desktop/gnome/tail.js
       pipe_test: Desktop/tests/pipe.js
       renderer_test: Desktop/tests/render.js
+      offline_replay: Desktop/tests/studio.js
 commands:
   build: [dotnet, build, Check, -c, Release]
   test: [dotnet, run, --project, Check, -c, Release, --, test]

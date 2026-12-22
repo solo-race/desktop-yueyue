@@ -1,6 +1,6 @@
 # Yueyue · 月月
 
-离线的银发小恶魔桌宠。Ubuntu GNOME Shell 50 Wayland 用户可按[桌面版说明](docs/ubuntu.md)从本地 Reed 模型和 Lune 鞋袜生成扩展。轻点身体或按住拎起；顶栏月亮菜单可暂停或关闭鼠标互动。
+离线的银发小恶魔桌宠。月月会转身、侧身走路，累了坐下休息；轻点身体或按住就能拎起。Ubuntu GNOME Shell 50 Wayland 用户可按[桌面版说明](docs/ubuntu.md)从本地 Reed 模型和 Lune 鞋袜烘焙动作、离屏预览或构建扩展。顶栏月亮菜单可暂停或关闭鼠标互动。
 
 ## 无图形演示
 

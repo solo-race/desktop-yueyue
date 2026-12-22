@@ -10,18 +10,21 @@
 python3 art/blender/build.py reed-shoulder --out local/output/reed-ubuntu
 python3 art/blender/build.py lune-shoes
 python3 art/blender/sprites.py --candidate local/output/reed-ubuntu \
-  --lune local/output/lune-shoes/Lune-shoes.blend --out local/output/reed-lune
-python3 Desktop/package.py --sprites local/output/reed-lune --out local/output/ubuntu-lune
+  --lune local/output/lune-shoes/Lune-shoes.blend --out local/output/reed-motion
+python3 Desktop/package.py --sprites local/output/reed-motion --unpacked --out local/output/ubuntu-motion
 ```
 
-打包时构建 C#、离屏验证表情及实际回帧，只收录扩展源码、元数据、15 张 PNG 和四个 .NET 运行文件。ZIP 含私有贴图，留在 `local/output/`，不要上传。运行时不需要 Blender、模型、Python 或仓库。
+动作烘焙在 CPU 上可能需要数小时。中断时按[导出说明](art/build.md#导出-reed--lune-桌宠姿态)用 `--reuse` 续算到新目录。只有最终生成 `motion.json`，且 425 组坐标与 2,125 张 PNG 均与导出记录一致，才可构建。不要混用早期的站姿表情图。
+
+上面的 `--unpacked` 生成可离屏测试的扩展目录，不创建 ZIP。构建过程编译 C#，离线解码裁切姿态并验证实际回帧。仅保留扩展脚本和元数据、四个 .NET 运行文件、`sprites/motion.json` 和 `sprites/pixels.rgba`。扩展只读映射像素文件，不在 Shell 内解码 PNG 或加载 GTK，也不需要 Blender、模型、Python 或仓库。目录和压缩包均含私有贴图，留在 `local/output/`，不要上传。扩展运行时不要修改或截短所映射的文件。
 
 ## 安装与使用
 
-在**希望运行桌宠的用户会话**里自行安装，不用 `sudo`。打包命令不会安装、启用或修改桌面设置。
+如需安装，再从同一批姿态构建 ZIP。仅在**希望运行桌宠的用户会话**里自行安装，不用 `sudo`。打包命令不会安装、启用或修改桌面设置。
 
 ```sh
-gnome-extensions install local/output/ubuntu-lune/yueyue@desktop.local.shell-extension.zip
+python3 Desktop/package.py --sprites local/output/reed-motion --out local/output/ubuntu-install
+gnome-extensions install local/output/ubuntu-install/yueyue@desktop.local.shell-extension.zip
 # 保存工作，注销并重新登录 Wayland 后：
 gnome-extensions enable yueyue@desktop.local
 gnome-extensions info yueyue@desktop.local
@@ -39,22 +42,24 @@ gnome-extensions uninstall yueyue@desktop.local
 
 GJS 用本机 `/usr/bin/dotnet` 启动[桌面模拟进程](desktop-protocol.md)。时间来自宿主单调时钟；至多一帧在途，拖动采样拥挤时优先丢弃旧移动点，暂停后取消旧手势、不追赶暂停时间。管道只传工作区与本次输入，不保存指针轨迹。
 
-画面来自[本地 Reed 候选与 Lune 鞋袜](art/build.md)，不是实时 3D。鞋底锚点 `(216,537)`，原图站高 510 像素对应 240 个桌面逻辑像素。只有站立步态和落地使用分层变换；屈膝坐下、侧收双脚和起身按进度正放或逆放完整姿态。站、坐各有平视、闭眼、左看、右看四张图，朝向不翻转眼神。
+画面来自[本地 Reed 候选与 Lune 鞋袜](art/build.md)，不是实时 3D。模拟按 60 Hz 固定步推进；宿主约每 33 ms 请求一次，按 `pose.travel` 选取完整身体，不计渲染帧数。正面从站立到坐下共 33 档，左右各自转至 75°，换重心起步，一圈 72 张走两步，按支撑脚收步后转回。手腕、裙摆、鬓发和长发有不同的跟随延迟，均来自离线变形。每种姿态均可平视、半闭、闭眼或看向屏幕左、右，不镜像。
 
-尾巴从裙后骨盆伸出，模拟输出 16 节的桌面投影。Cairo 沿关节画出由粗到细的黑尾，心形凹口接在末节上，随动作下垂、勾起或回弹。命中只取当前姿态的不透明身体内侧，不覆盖整张画布、发丝、手臂或尾巴。
+鞋底锚点 `(216,537)`，原图站高 510 像素对应 240 个桌面逻辑像素。一个完整步态周期移动约 117.326 逻辑像素。绘制时补偿取最近样本的位移差及父节点的整数坐标取整，不改变模拟位置。原地拎起会暂停脚步；放回后可继续未走完的路。拎起、下落、落地使用正面姿态，打断侧走时并非另有一套侧身抓取过渡。
+
+尾巴从当前姿态投影的骨盆处伸出，模拟输出 16 节的桌面投影。Cairo 沿关节画出由粗到细的黑尾，心形凹口接在末节上，随动作下垂、勾起或回弹。身体使用原生纹理，换姿态或表情时才重新上传。命中取不透明内侧与模拟身体区域的交集，不覆盖整张画布或尾巴。
 
 ## 不启动 Shell 的检查
 
-在仓库根执行，渲染测试需要上述完整的姿态图和 Gdk 4。管道测试会故意发一次无效工作区，预期有一行拒绝提示。
+在仓库根执行，渲染测试需要上面构建的未压缩目录和 Gdk 4。管道测试会故意发一次无效工作区，预期有一行拒绝提示。
 
 ```sh
 dotnet build Desktop -c Release
 python3 Desktop/test_protocol.py -v
 gjs -m Desktop/tests/pipe.js Desktop/bin/Release/net10.0/Desktop.dll
-gjs -m Desktop/tests/render.js local/output/reed-lune
+gjs -m Desktop/tests/render.js local/output/ubuntu-motion local/output/ubuntu-motion-preview
 ```
 
-渲染测试可在最后追加一个新的 `local/output/` 子目录保存预览。它核对双向视线、眨眼、命中区像素与模拟身体边界，用实际进程在负原点工作区回放拎起、放下、着地、休息和起身，在 1× 和 2× 像素密度绘制。可对照 `drag-0-Idle@2x.png`、`SittingDown-4@2x.png`、`Seated-8@2x.png` 和 `StandingUp-4@2x.png` 检查鞋底、裙摆与尾巴。这些是离屏回帧，不是桌面截图。
+最后的预览目录可省略；指定时必须用新目录。测试用未压缩目录内的模拟进程在负数、非整数原点回放双向行程及抓放，检查支撑点、鞋底、手动打断后的着地、坐下和起身，并在 1×、2× 像素密度下绘制各姿态，核对眼神、眨眼、命中透明度和模拟边界。对照 `TurnOut-1-0.5@2x.png`、`Stride--1-0.25@2x.png`、`Stride--1-0.75@2x.png` 和 `Seated-32@2x.png` 看摆臂、衣发与鞋袜。这些是离屏回帧，不是桌面截图。
 
 ## Wayland 实机验收
 
@@ -63,4 +68,5 @@ gjs -m Desktop/tests/render.js local/output/reed-lune
 1. `gnome-extensions info yueyue@desktop.local` 显示已运行；顶栏只有一个月亮菜单。主屏工作区下沿能看到透明背景、双脚和心形尾巴，角色会自主活动。
 2. 在月月下方放一个可点击的窗口。点击尾巴和透明空白，应由下层窗口接收；轻点身体或快速拖出原位置后松手，应能抓住、放下，松手后不再跟手。关闭「鼠标互动」后点击身体也应穿透。
 3. 抓起时打开概览再返回，不能残留抓取；切换主屏全屏、锁屏再解锁、切换「显示月月」，核对隐藏与恢复。切换主屏或改变工作区后，脚底应重新落在可用区域内。
-4. 在可用的整数和分数缩放下，分别检查轮廓、脚底和鼠标命中对齐。停用后确认人物、菜单和对应的 `Desktop.dll` 进程均消失；重新启用不应出现重复实例。异常时先停用扩展，不要强制重启 Shell。
+4. 在可用的整数和分数缩放下，分别检查轮廓、脚底和鼠标命中对齐。观察转出和收步的换脚、站走交界是否闪回正面、摆臂是否穿裙、长发能否自然收势。对着静止的桌面标记观察承重脚是否打滑。
+5. 停用后确认人物、菜单和对应的 `Desktop.dll` 进程均消失；重新启用不应出现重复实例。异常时先停用扩展，不要强制重启 Shell。
