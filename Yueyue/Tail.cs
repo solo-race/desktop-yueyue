@@ -19,8 +19,9 @@ public sealed partial class Simulation
         float wag = MathF.Sin(step % 72 * (MathF.Tau / 72));
         float side = -facing;
         // 转身时从背后绕过，而不是把尾尖翻过头顶或突然镜像。
-        if (activity == Turning && clip == TravelClip.TurnOut && reversing)
-            side *= MathF.Abs(MathF.Cos(Progress * MathF.PI));
+        var (action, phase) = Body;
+        if (action == Turning && clip == TravelClip.TurnOut && reversing)
+            side *= MathF.Abs(MathF.Cos(phase * MathF.PI));
 
         float tilt = .055f * breath;
         float hook = Attentive && !Interrupted ? -3.45f : 0;
@@ -36,7 +37,7 @@ public sealed partial class Simulation
             case Grumpy: tilt += .13f; break;
             case Drowsy: tilt *= .25f; break;
         }
-        if (activity == Walking && clip == TravelClip.Stride)
+        if (action == Walking && clip == TravelClip.Stride)
             tilt += .15f * MathF.Sin(MathF.Tau * gait) + .045f * MathF.Sin(2 * MathF.Tau * gait);
         if (activity == Landing) hook = -2.5f * MathF.Sin(MathF.PI * Progress);
         var lag = step == 0 ? Vector2.Zero :
@@ -49,7 +50,7 @@ public sealed partial class Simulation
             float angle = RestAngles[i] * (MathF.PI / 180);
             angle = float.Lerp(angle, .11f + .37f * MathF.Cos(MathF.Tau * t), sit);
             // 拎起时保留根部的向外弧度，让梢部自然挂下，而不是整条挤在地面。
-            if (activity == Held)
+            if (action == Held)
                 angle = float.Lerp(angle, .22f + 1.45f * t, .64f);
             angle += tilt + hook * t * t + t * (.55f * lag.Y - .48f * lag.X * side);
             // 60 Hz 时末节比根部多滞后约 9 步。先滤角度再投影，勾尾时不会缩成一点再翻转。

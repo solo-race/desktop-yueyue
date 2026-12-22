@@ -79,12 +79,35 @@ static partial class Checks
             t.Until(f => f.Pose.Travel.Clip == clip && f.Pose.Travel.Phase > .3f, 180 * Simulation.Hz, "没有待中断动作");
             var before = t.State;
             t.Send(Pointer.Down, t.Hand);
-            t.Steps(4);
+            t.Steps(4, f => t.Expect(f.Activity == Activity.Held && f.Contact == Contact.None &&
+                f.Pose.Travel == before.Pose.Travel && f.Feet == before.Feet && f.Pose.Sit == 0,
+                "按住时没有停在原来的转身或支撑位"));
             t.Send(Pointer.Up, t.Hand + Vector2.UnitX * 2);
             t.Expect(t.State.Feet == before.Feet && t.State.Pose.Travel == before.Pose.Travel &&
                 t.State.Contact == before.Contact && t.State.Velocity == before.Velocity, "轻点引起换脚、转身或移位");
             t.Sim.SetWorkspace(new Workspace(0, 0, 840, 450));
             t.Expect(t.State.Pose.Travel == before.Pose.Travel && t.State.Feet.Y == 450, "工作区升降影响脚步");
+        }
+
+        foreach (var action in new[] { Activity.SittingDown, Activity.Seated, Activity.StandingUp })
+        {
+            var t = new Trial();
+            t.Until(f => f.Activity == action && f.Progress > .4f, 180 * Simulation.Hz, "没有待中断的坐姿");
+            var pose = t.State.Pose;
+            var hand = t.State.Feet - Vector2.UnitY * 42;
+            t.Send(Pointer.Down, hand);
+            t.Steps(4, f => t.Expect(f.Activity == Activity.Held && f.Pose.Sit == pose.Sit &&
+                f.Pose.Tail.Root == pose.Tail.Root && pose.Sit > 0, "按下时坐姿或尾根突然升起"));
+            t.Send(Pointer.Up, hand);
+            t.Expect(t.State.Activity == action && t.State.Pose.Sit == pose.Sit, "松手时坐姿跳变");
+
+            t.Send(Pointer.Down, hand);
+            t.Send(Pointer.Move, hand - Vector2.UnitY * 40);
+            t.Expect(t.State.Pose.Sit == 0, "真正拎起后仍保持坐姿");
+            t.Send(Pointer.Cancel);
+            t.Until(f => f.Activity == Activity.Landing, 60, "未进入落地缓冲");
+            t.Send(Pointer.Down, t.Hand);
+            t.Expect(t.State.Activity == Activity.Held && t.State.Pose.Sit == 0, "落地时接住恢复了旧坐姿");
         }
 
         foreach (float remaining in new[] { 7f, 8.1f, 15.5f, 32f, 89f, 130f })

@@ -170,6 +170,22 @@ for (const [i, frame] of frames.entries()) {
 // 以 60 Hz 走完两个方向、两种收步和坐下起身；所有帧测落脚，每张不同姿态实绘 1× 和 2×。
 const ticks = Array.from({length: 3800}, (_, i) => [[16667, 16667, 16666][i % 3]]);
 const journey = replay(root, {...area, width: 900}, ticks);
+
+// 不依赖上一帧的缓存：即使第一张拿到的回帧已经按住，侧脸也不能翻回正面、
+// 坐姿也不能突然站起。按住期间仍可眨眼和呼吸。
+for (const activity of ['Turning', 'Walking', 'Seated']) {
+    const f = journey.find(frame => frame.activity === activity && frame.progress > .35 &&
+        (activity !== 'Walking' || frame.pose.travel.clip === 'Stride'));
+    const {x, y} = f.feet;
+    const samples = replay(root, {...area, width: 900}, [
+        ...ticks.slice(0, f.step), [0, 'Down', x, y - 115], [66_000], [0, 'Up', x, y - 115],
+    ]).slice(-3);
+    const {index} = renderer.prepare(f);
+    require(samples.every(s => renderer.prepare(s).index === index) &&
+        samples[1].activity === 'Held' && samples[1].contact === 'None' &&
+        samples[2].interactions.lastRelease === 'Tap', `轻点使身体跳变：${activity}`);
+}
+
 const seen = new Set();
 const down = new Set();
 const up = new Set();

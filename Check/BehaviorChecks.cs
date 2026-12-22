@@ -259,7 +259,7 @@ static partial class Checks
                 f.Feet.Y >= desk.Top + t.Sim.Size && f.Feet.Y <= desk.Floor &&
                 f.Grounded == (f.Feet.Y == desk.Floor), "越界或着地状态错误");
             t.Expect(Finite(f.Velocity) && Finite(f.Pose.Eyes) && Finite(f.Pose.Head) &&
-                Unit(f.Pose.Blink) && Unit(f.Fatigue) && Unit(f.Displeasure) && Unit(f.Progress) &&
+                Unit(f.Pose.Blink) && Unit(f.Pose.Sit) && Unit(f.Fatigue) && Unit(f.Displeasure) && Unit(f.Progress) &&
                 (f.Plan.TargetX is not float x || x >= desk.Left && x <= desk.Left + desk.Width),
                 "姿态、目标或会话状态异常");
         }

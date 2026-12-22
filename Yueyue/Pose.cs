@@ -77,19 +77,26 @@ public sealed partial class Simulation
         TickTail();
     }
 
-    private float Sit => activity switch
+    // 按住但尚未拎离地面时沿用按下那一刻的身体。Held 仍有自己的计时，
+    // 接住下落中的月月也不会误用上一次暂停的动作。
+    private (Activity Action, float Phase) Body => activity == Held && drag.CanTap && !drag.Lifted
+        ? (paused.Activity, Phase(paused.Activity, paused.Age, paused.Duration))
+        : (activity, Progress);
+
+    private float Sit => Body.Action switch
     {
-        SittingDown => Progress,
+        SittingDown => Body.Phase,
         Seated => 1,
-        StandingUp => 1 - Progress,
+        StandingUp => 1 - Body.Phase,
         _ => 0
     };
 
     private Pose CurrentPose()
     {
         float blink = MathF.Max(0, 1 - MathF.Abs(step % 229 - 170) / 5f);
-        Travel travel = activity is Walking or Turning ? new(clip, direction, Progress) : default;
+        var (action, phase) = Body;
+        Travel travel = action is Walking or Turning ? new(clip, direction, phase) : default;
         return new(Mood, Attentive, eyes, head, Mood == Drowsy ? .55f + .45f * blink : blink,
-            CurrentTail(), travel);
+            CurrentTail(), travel, Sit);
     }
 }

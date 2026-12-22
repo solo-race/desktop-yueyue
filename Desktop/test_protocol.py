@@ -32,6 +32,7 @@ class Protocol(unittest.TestCase):
             first = advance(request(16_666))
             self.assertEqual(first["step"], 0)
             self.assertEqual(first["pose"]["travel"], dict(clip="Front", direction=0, phase=0))
+            self.assertEqual(first["pose"]["sit"], 0)
             tail = first["pose"]["tail"]
             self.assertEqual(tail["root"], dict(x=640, y=602.4))
             self.assertEqual(set(tail), {"root", "heart", *(f"p{i}" for i in range(1, 16))})

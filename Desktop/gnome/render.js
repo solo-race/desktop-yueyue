@@ -9,12 +9,9 @@ export const FOOT_Y = 256;
 const PX = 240 / 510;
 const STRIDE = 950 * Math.sin(75 * Math.PI / 180) * 576 / 2120 * PX;
 
-function sample(clips, {activity, progress, pose: {travel: {clip, direction, phase}}}) {
-    if (clip === 'Front') {
-        const sit = activity === 'Seated' ? 1 : activity === 'SittingDown' ? progress :
-            activity === 'StandingUp' ? 1 - progress : 0;
+function sample(clips, {pose: {sit, travel: {clip, direction, phase}}}) {
+    if (clip === 'Front')
         return [clips.Front[Math.round(sit * (clips.Front.length - 1))], 0];
-    }
 
     const track = clips[direction][clip];
     if (clip !== 'Stride')

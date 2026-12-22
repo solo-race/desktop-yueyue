@@ -50,9 +50,9 @@ public readonly record struct Tail(
     Vector2 P9, Vector2 P10, Vector2 P11, Vector2 P12,
     Vector2 P13, Vector2 P14, Vector2 P15, Vector2 Heart);
 
-// 眼神和头部朝向是屏幕空间偏移（各轴 -1..1），眨眼为闭合量（0..1）。
+// 眼神和头部朝向是屏幕空间偏移（各轴 -1..1）。Blink 是闭合量，Sit 是屈身量（0..1）。
 public readonly record struct Pose(Expression Expression, bool Attentive, Vector2 Eyes,
-    Vector2 Head, float Blink, Tail Tail, Travel Travel);
+    Vector2 Head, float Blink, Tail Tail, Travel Travel, float Sit);
 
 // Progress 在 Stride 时为步态周期，限时动作时为完成度。Plan 是自主意图，手中及落地前暂停执行。
 public readonly record struct Frame(long Step, Vector2 Feet, Vector2 Velocity, int Facing,

@@ -94,8 +94,9 @@ public sealed partial class Simulation
         age = 0;
     }
 
-    private float Progress => activity == Walking && clip == TravelClip.Stride
-        ? gait : MathF.Min(1, (float)age / (duration > 0 ? duration : 15));
+    private float Progress => Phase(activity, age, duration);
+    private float Phase(Activity action, int ticks, int length) => action == Walking && clip == TravelClip.Stride
+        ? gait : MathF.Min(1, (float)ticks / (length > 0 ? length : 15));
 
     private bool OnFloor => feet.Y == desk.Floor;
     private float Margin => MathF.Min(Size * .24f, desk.Width / 2);
