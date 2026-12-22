@@ -1,4 +1,4 @@
-// gjs -m Desktop/tests/render.js local/output/reed-sprites [新预览目录]
+// gjs -m Desktop/tests/render.js local/output/reed-lune [新预览目录]
 import Cairo from 'cairo';
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
@@ -65,10 +65,11 @@ function verify(frame, name, scale = 1) {
 // 固定头部，测同一只眼虹膜红色的重心与强度；翻身不能把屏幕左右颠倒。
 function eye(frame, x, blink) {
     frame.pose = {...frame.pose, eyes: {x}, blink};
-    const rgba = verify(frame, `eye-${frame.facing}-${x}-${blink}`);
+    const rgba = verify(frame, `eye-${frame.activity}-${frame.facing}-${x}-${blink}`);
+    const y = frame.activity === 'Seated' ? 143 : 55;
     let weight = 0;
     let total = 0;
-    for (let row = 49; row < 61; row++) {
+    for (let row = y - 6; row < y + 6; row++) {
         for (let col = 192; col < 205; col++) {
             const i = (row * WIDTH + col) * 4;
             const red = Math.max(0, rgba[i] - rgba[i + 1] - 40);
@@ -88,18 +89,55 @@ const drag = [[0], [40_000, 'Down', -640, 600], [200_000, 'Move', -560, 380],
 const lines = drag.map(([elapsedUs, kind, x, y]) => JSON.stringify({
     elapsedUs, area, inputs: kind ? [{offsetUs: elapsedUs, kind, x, y}] : [],
 }));
+// 快进到第一次休息前，再以桌面帧率回放完整的屈膝、停留和起身。
+for (const [n, elapsedUs] of [[100, 250_000], [200, 33_333]])
+    lines.push(...Array(n).fill(JSON.stringify({elapsedUs, area, inputs: []})));
 const child = Gio.Subprocess.new(['/usr/bin/dotnet', dll.get_path()],
     Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
 const [, output] = child.communicate_utf8(lines.join('\n') + '\n', null);
 if (!child.get_successful())
     throw new Error('模拟回放失败，请先构建 Desktop Release');
-const frames = output.trimEnd().split('\n').map(line => JSON.parse(line));
+const replay = output.trimEnd().split('\n').map(line => JSON.parse(line));
+const frames = replay.slice(0, drag.length);
 if (frames.map(f => f.activity).join() !== 'Idle,Held,Held,Falling,Falling,Landing,Idle')
     throw new Error('拎起、放下、着地和恢复动作不符');
 for (const [index, frame] of frames.entries()) {
     verify(frame);
     verify(frame, `drag-${index}-${frame.activity}@2x`, 2);
 }
+
+// 站立时两只鞋分居中线两侧，坐下后屈膝并向右侧收脚。每一行都必须连到鞋底。
+const down = new Set();
+const up = new Set();
+for (const frame of replay.slice(-200)) {
+    const {activity, progress} = frame;
+    if (!['SittingDown', 'Seated', 'StandingUp'].includes(activity))
+        continue;
+    const index = activity === 'Seated' ? 8 :
+        Math.round(8 * (activity === 'SittingDown' ? progress : 1 - progress));
+    const seen = activity === 'StandingUp' ? up : down;
+    const name = !seen.has(index) && `${activity}-${index}`;
+    seen.add(index);
+    const pixels = verify(frame, name);
+    if (name)
+        verify(frame, `${name}@2x`, 2);
+    for (let y = 155; y <= FOOT_Y - 3; y++) {
+        let width = 0;
+        for (let x = FOOT_X - 48; x <= FOOT_X + 48; x++) {
+            const offset = (y * WIDTH + x) * 4;
+            if (pixels[offset + 3] > 200 && (y < FOOT_Y - 3 || pixels[offset] < 110))
+                width++;
+        }
+        if (width < 8)
+            throw new Error(`裙摆、双腿或鞋底断开：${activity} ${index} @ ${y}`);
+    }
+    const alphaAtSole = dx => pixels[((FOOT_Y - 4) * WIDTH + FOOT_X + dx) * 4 + 3];
+    if ((index === 0 && (alphaAtSole(-11) < 225 || alphaAtSole(11) < 225)) ||
+        (index === 8 && (alphaAtSole(-11) > 10 || alphaAtSole(34) < 225)))
+        throw new Error('站姿或坐姿的鞋底未落在预期位置');
+}
+if (down.size !== 9 || up.size !== 9)
+    throw new Error('未完整走过坐下与起身的九个姿态');
 
 // 负原点、两种朝向与最远视线，覆盖跨步、变高、落地的整个周期。
 for (const facing of [-1, 1]) {
@@ -108,16 +146,20 @@ for (const facing of [-1, 1]) {
     for (const [key, point] of Object.entries(pose.tail))
         tail[key] = {x: feet.x + (point.x - feet.x) * facing, y: point.y};
     const still = {feet, facing, activity: 'Idle', progress: 0, step: 0, pose: {tail, head: {x: 0, y: 0}}};
-    const [left, open, right] = [-1, 0, 1].map(x => eye(still, x, 0));
-    if (!(left.center < open.center && open.center < right.center && eye(still, 0, 1).weight < open.weight / 2))
-        throw new Error('眼神方向或眨眼有误');
+    const seated = replay.find(f => f.activity === 'Seated');
+    for (const sample of [still, {...seated, facing}]) {
+        const [left, open, right] = [-1, 0, 1].map(x => eye(sample, x, 0));
+        if (!(left.center < open.center && open.center < right.center && eye(sample, 0, 1).weight < open.weight / 2))
+            throw new Error(`${sample.activity} 眼神方向或眨眼有误`);
+    }
     for (const activity of ['Idle', 'Walking', 'Landing', 'SittingDown', 'Seated', 'StandingUp']) {
         for (let i = 0; i <= 16; i++) {
             const progress = i / 16;
             const head = {x: i ? facing : 0, y: i % 2 ? -1 : 1};
             const pose = {head, eyes: head, blink: i === 16 ? 1 : 0, tail, attentive: true};
             const frame = {feet, facing, activity, progress, pose, step: i * 13, velocity: {x: 288 * facing}};
-            const preview = [0, 4, 8, 12, 16].includes(i) && `${activity}-${facing}-${i}`;
+            const preview = ['Idle', 'Walking', 'Landing'].includes(activity) &&
+                [0, 4, 8, 12, 16].includes(i) && `${activity}-${facing}-${i}`;
             verify(frame, preview);
         }
     }

@@ -13,8 +13,8 @@ BIN = DESKTOP / "bin/Release/net10.0"
 
 def main():
     parser = argparse.ArgumentParser(description="打包本地月月 GNOME Shell 扩展，不安装或更改桌面设置。")
-    parser.add_argument("--sprites", type=Path, default=OUTPUT / "reed-sprites", help="四张 Reed 表情图所在目录")
-    parser.add_argument("--out", type=Path, default=OUTPUT / "ubuntu", help="local/output 下的新目录")
+    parser.add_argument("--sprites", type=Path, default=OUTPUT / "reed-lune", help="Reed × Lune 姿态图所在目录")
+    parser.add_argument("--out", type=Path, default=OUTPUT / "ubuntu-lune", help="local/output 下的新目录")
     args = parser.parse_args()
     sprites, out = args.sprites.resolve(), args.out.resolve()
     if not sprites.is_relative_to(OUTPUT) or not out.is_relative_to(OUTPUT) or out.exists():
@@ -22,8 +22,9 @@ def main():
 
     files = {name: DESKTOP / "gnome" / name for name in
              ("metadata.json", "extension.js", "pipe.js", "render.js", "tail.js")}
-    for name in ("open.png", "blink.png", "left.png", "right.png"):
-        files[f"sprites/{name}"] = sprites / name
+    faces = ["open", "blink", "left", "right"]
+    for name in faces + [f"sit-{i}" for i in [*range(1, 8), *faces]]:
+        files[f"sprites/{name}.png"] = sprites / f"{name}.png"
     for name in ("Desktop.dll", "Desktop.deps.json", "Desktop.runtimeconfig.json", "Yueyue.dll"):
         files[f"bin/{name}"] = BIN / name
 

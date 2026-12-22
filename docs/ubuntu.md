@@ -4,22 +4,24 @@
 
 ## 从本地模型到扩展
 
-在仓库根执行。准备好[私有输入和 Blender 5.3.x](art/build.md)，以及 .NET 10 SDK、Python 3、GJS 和 Gdk 4。前两步已有通过验证的本地输出时可以跳过。每步都要求**新的输出目录**；重建时显式指定 `--out`，并把新路径传给下一步。
+在仓库根执行。准备好[私有输入和 Blender 5.3.x](art/build.md)，以及 .NET 10 SDK、Python 3、GJS 和 Gdk 4。模型需要 `cove.blend`、`inventory.json` 和用于 Lune 鞋袜的 `crescent.blend`。已有通过验证的本地输出时可跳过对应步骤。每步都要求**新的输出目录**；重建时显式指定 `--out`，并把新路径传给下一步。
 
 ```sh
 python3 art/blender/build.py reed-shoulder --out local/output/reed-ubuntu
-python3 art/blender/sprites.py --candidate local/output/reed-ubuntu --out local/output/reed-sprites
-python3 Desktop/package.py --sprites local/output/reed-sprites --out local/output/ubuntu
+python3 art/blender/build.py lune-shoes
+python3 art/blender/sprites.py --candidate local/output/reed-ubuntu \
+  --lune local/output/lune-shoes/Lune-shoes.blend --out local/output/reed-lune
+python3 Desktop/package.py --sprites local/output/reed-lune --out local/output/ubuntu-lune
 ```
 
-打包时构建 C#、离屏验证表情及实际回帧，只收录扩展源码、元数据、四张 PNG 和四个 .NET 运行文件。ZIP 含私有贴图，留在 `local/output/`，不要上传。运行时不需要 Blender、模型、Python 或仓库。
+打包时构建 C#、离屏验证表情及实际回帧，只收录扩展源码、元数据、15 张 PNG 和四个 .NET 运行文件。ZIP 含私有贴图，留在 `local/output/`，不要上传。运行时不需要 Blender、模型、Python 或仓库。
 
 ## 安装与使用
 
 在**希望运行桌宠的用户会话**里自行安装，不用 `sudo`。打包命令不会安装、启用或修改桌面设置。
 
 ```sh
-gnome-extensions install local/output/ubuntu/yueyue@desktop.local.shell-extension.zip
+gnome-extensions install local/output/ubuntu-lune/yueyue@desktop.local.shell-extension.zip
 # 保存工作，注销并重新登录 Wayland 后：
 gnome-extensions enable yueyue@desktop.local
 gnome-extensions info yueyue@desktop.local
@@ -37,20 +39,22 @@ gnome-extensions uninstall yueyue@desktop.local
 
 GJS 用本机 `/usr/bin/dotnet` 启动[桌面模拟进程](desktop-protocol.md)。时间来自宿主单调时钟；至多一帧在途，拖动采样拥挤时优先丢弃旧移动点，暂停后取消旧手势、不追赶暂停时间。管道只传工作区与本次输入，不保存指针轨迹。
 
-画面是从[本地 Reed 候选](art/build.md)离线渲染的四张透明图，不是实时 3D。脚底锚点 `(216,537)`，原图站高 503 像素对应 240 个桌面逻辑像素。Cairo 分开绘制衣裙和两腿，用模拟的步态、坐下和落地进度控制姿态。朝向不翻转眼神；心形尾巴直接取桌面空间的曲线。命中只取不透明身体内侧，不覆盖整张画布、发丝、手臂或尾巴。
+画面来自[本地 Reed 候选与 Lune 鞋袜](art/build.md)，不是实时 3D。鞋底锚点 `(216,537)`，原图站高 510 像素对应 240 个桌面逻辑像素。只有站立步态和落地使用分层变换；屈膝坐下、侧收双脚和起身按进度正放或逆放完整姿态。站、坐各有平视、闭眼、左看、右看四张图，朝向不翻转眼神。
+
+尾巴从裙后骨盆伸出，模拟输出 16 节的桌面投影。Cairo 沿关节画出由粗到细的黑尾，心形凹口接在末节上，随动作下垂、勾起或回弹。命中只取当前姿态的不透明身体内侧，不覆盖整张画布、发丝、手臂或尾巴。
 
 ## 不启动 Shell 的检查
 
-在仓库根执行，渲染测试需要本地四张表情图和 Gdk 4。管道测试会故意发一次无效工作区，预期有一行拒绝提示。
+在仓库根执行，渲染测试需要上述完整的姿态图和 Gdk 4。管道测试会故意发一次无效工作区，预期有一行拒绝提示。
 
 ```sh
 dotnet build Desktop -c Release
 python3 Desktop/test_protocol.py -v
 gjs -m Desktop/tests/pipe.js Desktop/bin/Release/net10.0/Desktop.dll
-gjs -m Desktop/tests/render.js local/output/reed-sprites
+gjs -m Desktop/tests/render.js local/output/reed-lune
 ```
 
-渲染测试可在最后追加一个新的 `local/output/` 子目录保存预览；它验证双向视线和眨眼，逐像素核对不同动作的命中区不透明度和模拟身体边界，还用实际进程在负原点工作区回放拎起、放下、着地，在 1× 和 2× 像素密度绘制。预览文件 `drag-0-Idle@2x.png` 至 `drag-6-Idle@2x.png` 是这些回帧，不是桌面截图。
+渲染测试可在最后追加一个新的 `local/output/` 子目录保存预览。它核对双向视线、眨眼、命中区像素与模拟身体边界，用实际进程在负原点工作区回放拎起、放下、着地、休息和起身，在 1× 和 2× 像素密度绘制。可对照 `drag-0-Idle@2x.png`、`SittingDown-4@2x.png`、`Seated-8@2x.png` 和 `StandingUp-4@2x.png` 检查鞋底、裙摆与尾巴。这些是离屏回帧，不是桌面截图。
 
 ## Wayland 实机验收
 
