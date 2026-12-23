@@ -18,7 +18,8 @@ static partial class Checks
         Attention();
         MoodAndTail();
         TailMotion();
-        Console.WriteLine("通过：掠过与停留、转身视线、短期记忆、尾节长度、转身与尾尖摆幅");
+        WalkingTail();
+        Console.WriteLine("通过：掠过与停留、转身视线、短期记忆、尾节长度、行走反弯与收步余摆");
         Stability();
     }
 
@@ -239,6 +240,52 @@ static partial class Checks
             before = now;
         });
         turn.Expect(behind, "转身时尾巴没有绕过背后");
+    }
+
+    private static void WalkingTail()
+    {
+        const float size = 240;
+        foreach (int direction in new[] { -1, 1 })
+        {
+            var t = new Trial(size: size, desk: new Workspace(0, 0, 720, 341));
+            t.Until(f => f.Pose.Travel.Clip == TravelClip.Stride && f.Facing == direction,
+                90 * Simulation.Hz, "没有找到指定方向的步态");
+
+            // 只收窄身后的空间，目标仍然有效。心尖不能因为展尾而伸出屏幕。
+            float edge = t.State.Feet.X - direction * .25f * size;
+            t.Sim.SetWorkspace(new Workspace(direction > 0 ? edge : edge - 720, 0, 720, 341));
+            t.Steps(36, f => t.Expect((f.Pose.Tail.Heart.X - edge) * direction > .07f * size,
+                "贴边起步未给心尖留出空间"));
+
+            // 测外半段相对自身弦线的有符号弯度。仅把一条固定弧线上下旋转不能通过。
+            float low = 0, high = 0;
+            int opposed = 0;
+            var last = t.State.Pose.Tail;
+            t.Steps(72, f =>
+            {
+                var tail = f.Pose.Tail;
+                var chord = Vector2.Normalize(tail.Heart - tail.P8);
+                var mid = tail.P12 - tail.P8;
+                float bend = chord.X * mid.Y - chord.Y * mid.X;
+                low = MathF.Min(low, bend);
+                high = MathF.Max(high, bend);
+                if ((tail.P8.Y - last.P8.Y) * (tail.Heart.Y - last.Heart.Y) < 0) opposed++;
+                t.Expect(f.Pose.Travel.Clip == TravelClip.Stride &&
+                    Vector2.Distance(tail.Heart - tail.Root, last.Heart - last.Root) < .025f * size,
+                    "步态中断或尾尖瞬移");
+                last = tail;
+            });
+            t.Expect(low < -.02f * size && high > .02f * size, "步行时尾梢始终朝同一侧弯");
+            t.Expect(opposed >= 12, "尾中段和尾梢始终同步，缺少滞后");
+
+            t.Until(f => f.Pose.Travel.Clip is TravelClip.PlantLeft or TravelClip.PlantRight,
+                6 * Simulation.Hz, "未开始收步");
+            var stopped = t.State;
+            t.Steps(17);
+            t.Expect(t.State.Feet == stopped.Feet &&
+                Vector2.Distance(t.State.Pose.Tail.Heart, stopped.Pose.Tail.Heart) > .08f * size,
+                "脚步停下时尾梢也立即停住");
+        }
     }
 
     private static void Stability()
