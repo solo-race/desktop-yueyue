@@ -98,7 +98,9 @@ def build(inputs, out):
     studio.save(model, scene.objects['Vesper | horns'])
     for path, mode, shot, width in [
             (out / 'Rest.blend', 'rest', (0, -.087, .761, 2.03, 36, 9), 1280),
-            (out / 'Read.blend', 'read', (0, -.56, .661, 2.49, -29, 16), 1800),
+            # The reader already inclines her face 35°. Keep the two eyes
+            # clear of the fringe; reserve the high angle for the page detail.
+            (out / 'Read.blend', 'read', (.04, -.51, .706, 2.29, -18.5, 6), 1800),
             (out / 'Work.blend', 'work', (0, -.365, .638, 2.64, -62, 18), 1800)]:
         source = opened(model)
         sitting.pose(stage_for(source), mode)
