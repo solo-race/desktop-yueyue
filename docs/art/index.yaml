@@ -93,4 +93,5 @@ recipes:
     source: art/blender/vesper/fitting.py
     horns: art/blender/vesper/horns.py
     sitting: art/blender/vesper/sitting.py
+    bake: art/blender/vesper/motion.py
     private_inputs: [cove, inventory, crescent]
