@@ -26,6 +26,7 @@
     "lune.study:air": {"inputs": ["t12"], "outputs": ["Lune.blend"]},
     "lune.study:smoke": {"inputs": ["t12"], "outputs": ["Lune.blend"]},
     "lune.study:ink": {"inputs": ["t12"], "outputs": ["Lune.blend"]},
+    "vesper.props:build": {"inputs": [], "outputs": ["Chair.blend", "Desk.blend", "Tower.blend", "Monitor.blend", "Keyboard.blend", "Mouse.blend", "Book.blend", "Volume.blend", "props.json"]},
     "reed:build": {"inputs": ["cove", "inventory"], "outputs": ["Crescent-Arc-Reed-Shoulder.blend", "shoulder_before.json"]},
     "reed:verify": {"inputs": ["cove", "inventory"], "outputs": ["check.json"]}
   },
@@ -42,6 +43,7 @@
     "lune-air": ["iris.recipe:build", "iris.fit:build", "lune.recipe:build", "lune.study:air"],
     "lune-smoke": ["iris.recipe:build", "iris.fit:build", "lune.recipe:build", "lune.study:smoke"],
     "lune-ink": ["iris.recipe:build", "iris.fit:build", "lune.recipe:build", "lune.study:ink"],
+    "vesper-props": ["vesper.props:build"],
     "reed-shoulder": ["reed:build", "reed:verify"]
   }
 }

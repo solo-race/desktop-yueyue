@@ -83,3 +83,8 @@ recipes:
     purpose: Reed-Shoulder 头颈、发束、耳后着色与避肩修正
     source: art/blender/reed/__init__.py
     private_inputs: [cove, inventory]
+  vesper-props:
+    purpose: 独立哥特桌椅、电脑四件与开合两种书籍
+    source: art/blender/vesper/props.py
+    placements: art/blender/vesper/layout.py
+    private_inputs: []
