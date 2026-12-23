@@ -18,8 +18,9 @@ static partial class Checks
         Attention();
         MoodAndTail();
         TailMotion();
+        GentleTail();
         WalkingTail();
-        Console.WriteLine("通过：掠过与停留、转身视线、短期记忆、尾节长度、行走反弯与收步余摆");
+        Console.WriteLine("通过：掠过与停留、转身视线、短期记忆、心情与轻摆、尾节长度、行走反弯与收步余摆");
         Stability();
     }
 
@@ -133,6 +134,7 @@ static partial class Checks
         {
             t.Send(Pointer.Down, t.Hand);
             t.Send(Pointer.Up, t.Hand);
+            t.Send(Pointer.Leave); // 不让后续的指针停留也抬起尾巴。
             t.Expect(t.State.Interactions.LastRelease == ReleaseKind.Tap, "应识别为轻点");
         }
 
@@ -145,7 +147,10 @@ static partial class Checks
         shaken.Ramp(hand, far, 3);
         shaken.Ramp(far, hand, 3);
         shaken.Expect(shaken.State.Pose.Expression == Surprised, "猛晃应先受惊");
-        shaken.Steps(30);
+        bool raised = false;
+        shaken.Steps(30, f => raised |= f.Pose.Expression == Surprised &&
+            f.Pose.Tail.Heart.Y < f.Pose.Tail.Root.Y);
+        shaken.Expect(raised, "受惊后尾尖没有扬起");
         shaken.Send(Pointer.Up, hand);
         calm.Steps((int)shaken.State.Step);
         tapped.Steps((int)shaken.State.Step);
@@ -175,8 +180,12 @@ static partial class Checks
         tapped.Expect(tapped.State.Pose.Expression != Happy, "连续轻点无限延长开心");
 
         float initial = shaken.State.Displeasure;
+        shaken.Steps(Simulation.Hz);
+        shaken.Expect(shaken.State.Pose.Expression == Grumpy &&
+            shaken.State.Pose.Tail.Heart.Y > shaken.State.Pose.Tail.Root.Y + .34f * shaken.Sim.Size,
+            "受惊过去后，不满时尾尖应压低");
         shaken.Until(f => f.Plan.Reason == Reason.Upset && f.Plan.Intent is Intent.Rest or Intent.Walk,
-            6 * Simulation.Hz, "不满未影响下一次选择");
+            5 * Simulation.Hz, "不满未影响下一次选择");
         shaken.Expect(shaken.State.Displeasure > 0 && shaken.State.Displeasure < initial, "不满应逐渐减弱");
         shaken.Steps(15 * Simulation.Hz);
         shaken.Expect(shaken.State.Displeasure == 0 && shaken.State.Pose.Expression != Grumpy, "未自然恢复");
@@ -198,15 +207,18 @@ static partial class Checks
         var t = new Trial();
         var tail = t.State.Pose.Tail;
         t.Expect(tail.Root == t.State.Feet - new Vector2(0, 49) &&
-            tail.P4.Y > tail.P7.Y && tail.Heart.Y > tail.P12.Y && tail.Heart.X > tail.P13.X,
-            "尾根应藏在骨盆后，静息时舒展、下垂、内收");
+            tail.Heart.Y > tail.Root.Y && tail.Heart.X < tail.P13.X,
+            "尾根应藏在骨盆后，初始尾尖自然垂向身外");
         var shifted = new Trial(desk: new Workspace(-840, -500, 840, 500)).State.Pose.Tail;
         t.Expect(Vector2.Distance(tail.Heart - tail.Root, shifted.Heart - shifted.Root) < .001f,
             "负原点改变了静息姿态");
 
+        Vector2 previous = tail.Heart;
         void CheckHook(Frame f)
         {
             var tip = f.Pose.Tail;
+            t.Expect(Vector2.Distance(previous, tip.Heart) < .03f * t.Sim.Size, "注视时尾尖突然跳动");
+            previous = tip.Heart;
             t.Expect(Vector2.Distance(tip.P15, tip.Heart) > .037f * t.Sim.Size,
                 "原地勾尾时末节不能缩短并反转");
         }
@@ -242,6 +254,59 @@ static partial class Checks
         turn.Expect(behind, "转身时尾巴没有绕过背后");
     }
 
+    // 外半段相对自身弦线的有符号弯度。仅旋转一条固定弧线不能改变符号。
+    private static float TailBend(Tail tail)
+    {
+        var chord = Vector2.Normalize(tail.Heart - tail.P8);
+        var mid = tail.P12 - tail.P8;
+        return chord.X * mid.Y - chord.Y * mid.X;
+    }
+
+    private static void GentleTail()
+    {
+        static float Sway(Trial t, int ticks)
+        {
+            var last = t.State.Pose.Tail;
+            float low = 0, high = 0, path = 0;
+            t.Steps(ticks, f =>
+            {
+                var tail = f.Pose.Tail;
+                float bend = TailBend(tail) / t.Sim.Size;
+                low = MathF.Min(low, bend);
+                high = MathF.Max(high, bend);
+                float delta = Vector2.Distance(tail.Heart, last.Heart) / t.Sim.Size;
+                t.Expect(tail.Root == last.Root && delta < .01f, "原地轻摆时尾根移动或尾尖跳动");
+                path += delta;
+                last = tail;
+            });
+            t.Expect(low < -.008f && high > .008f, "身体不动时尾梢没有来回反弯");
+            return path * Simulation.Hz / ticks;
+        }
+
+        var t = new Trial(size: 240, desk: new Workspace(0, 0, 720, 520));
+        float idle = Sway(t, 2 * Simulation.Hz - 1);
+        t.Until(f => f.Pose.Expression == Proud, 90 * Simulation.Hz, "没有得意地到达");
+        t.Steps(Simulation.Hz);
+        t.Expect(t.State.Pose.Tail.Heart.Y < t.State.Pose.Tail.Root.Y, "得意时没有抬尾");
+        t.Until(f => f.Pose.Expression == Drowsy, 90 * Simulation.Hz, "没有坐着犯困");
+        t.Steps(36);
+        float sleepy = Sway(t, 4 * Simulation.Hz);
+        t.Expect(t.State.Pose.Expression == Drowsy && sleepy > .01f && sleepy < .5f * idle,
+            "犯困后应摆得慢，但不能停住");
+
+        // 正好在换向中点按住，身体停在原拍，尾尖不能一直藏在背后。
+        var held = new Trial();
+        held.Until(f => f.Activity == Turning && f.Progress == .5f, 90 * Simulation.Hz, "没有转身");
+        held.Send(Pointer.Down, held.Hand);
+        held.Steps(Simulation.Hz);
+        Sway(held, 4 * Simulation.Hz);
+        held.Expect(MathF.Abs(held.State.Pose.Tail.Heart.X - held.State.Feet.X) > .25f * held.Sim.Size,
+            "按住转身姿态时尾尖消失");
+        held.Ramp(held.Hand, held.Hand - Vector2.UnitY * 60, 36);
+        held.Steps(Simulation.Hz);
+        Sway(held, 4 * Simulation.Hz);
+    }
+
     private static void WalkingTail()
     {
         const float size = 240;
@@ -257,16 +322,13 @@ static partial class Checks
             t.Steps(36, f => t.Expect((f.Pose.Tail.Heart.X - edge) * direction > .07f * size,
                 "贴边起步未给心尖留出空间"));
 
-            // 测外半段相对自身弦线的有符号弯度。仅把一条固定弧线上下旋转不能通过。
             float low = 0, high = 0;
             int opposed = 0;
             var last = t.State.Pose.Tail;
             t.Steps(72, f =>
             {
                 var tail = f.Pose.Tail;
-                var chord = Vector2.Normalize(tail.Heart - tail.P8);
-                var mid = tail.P12 - tail.P8;
-                float bend = chord.X * mid.Y - chord.Y * mid.X;
+                float bend = TailBend(tail);
                 low = MathF.Min(low, bend);
                 high = MathF.Max(high, bend);
                 if ((tail.P8.Y - last.P8.Y) * (tail.Heart.Y - last.Heart.Y) < 0) opposed++;

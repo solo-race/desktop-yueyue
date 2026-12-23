@@ -6,13 +6,33 @@ namespace Yueyue;
 
 public sealed partial class Simulation
 {
-    // 从骨盆向外看，顺时针为正。先松垂再舒展，末段下弯、内收并放松。
-    private static ReadOnlySpan<float> RestAngles =>
-        [43, 32, 20, 9, 0, -5, -5, 1, 14, 33, 56, 82, 105, 122, 124, 110];
-
     private readonly (float Side, float Angle, float Reach, float Sway)[] joints = new (float, float, float, float)[16];
     private Vector2 previousFeet;
     private (float Left, float Right) tailRoom;
+    private float tailPhase, tailRate, tailSwing, tailLift;
+    private float tailSide = -1;
+
+    private void TickTailMood(float breath)
+    {
+        // 同一条摆动贯穿所有动作。心情改变节奏、幅度与抬尾量，不重置相位。
+        (float rate, float swing, float lift) = Mood switch
+        {
+            Surprised => (.72f, .90f, 1.22f),
+            Happy => (.83f, 1.56f, .31f),
+            Proud => (.44f, 1.12f, 1.06f),
+            Drowsy => (.18f, .62f, -.05f),
+            Grumpy => (.32f + .32f * displeasure, 1 - .17f * displeasure, -.16f * displeasure),
+            _ when Attentive && !Interrupted => (.42f, .80f, .94f),
+            _ => (.32f, 1, 0)
+        };
+        float energy = 1 - .2f * fatigue;
+        float response = step == 0 ? 1 : .08f;
+        tailRate = float.Lerp(tailRate, rate * energy, response);
+        tailSwing = float.Lerp(tailSwing, swing * energy, response);
+        tailLift = float.Lerp(tailLift, lift, response);
+        tailPhase += MathF.Tau * Dt * tailRate * (1 + .12f * breath);
+        if (tailPhase >= MathF.Tau) tailPhase -= MathF.Tau;
+    }
 
     private (float Reach, float Sway) WalkDrive(Activity action, float phase)
     {
@@ -28,38 +48,30 @@ public sealed partial class Simulation
 
     private void TickTail()
     {
-        float breath = .055f * MathF.Sin(step % 210 * (MathF.Tau / 210));
-        float side = -facing;
-        // 转身时从背后绕过，而不是把尾尖翻过头顶或突然镜像。
+        float breath = MathF.Sin(step % 210 * (MathF.Tau / 210));
+        TickTailMood(breath);
+        // 换向时从背后绕过。在中途按住或松开，仍以转身的速度走完侧移。
         var (action, phase) = Body;
-        if (action == Turning && clip == TravelClip.TurnOut && reversing)
+        float side = -facing;
+        if (activity == Turning && clip == TravelClip.TurnOut && reversing)
             side *= MathF.Abs(MathF.Cos(phase * MathF.PI));
+        const float turnRate = MathF.PI / TurnTicks;
+        tailSide += Math.Clamp(side - tailSide, -turnRate, turnRate);
 
-        float tilt = 0;
-        float hook = Attentive && !Interrupted ? -3.45f : 0;
-        switch (Mood)
-        {
-            case Happy:
-                float wag = MathF.Sin(step % 72 * (MathF.Tau / 72));
-                side *= .8f + .2f * wag;
-                tilt += .24f * wag;
-                hook = -1.15f;
-                break;
-            case Proud: tilt -= .46f; hook = -3.2f; break;
-            case Surprised: hook = -2.7f; break;
-            case Grumpy: tilt += .13f; break;
-            case Drowsy: breath *= .25f; break;
-        }
-        if (activity == Landing) hook = -2.5f * MathF.Sin(MathF.PI * Progress);
         var (reach, sway) = WalkDrive(action, phase);
-        // 展尾时把注视、轻点的反应也从根部传下去，避免整条尾巴突然勾起。
-        sway += reach * (.14f * hook + .4f * tilt);
+        // 按住时身体可以停在半步，尾巴仍会逐渐回到轻摆。
+        if (activity == Held) reach *= 1 - Progress;
+        sway -= reach * .47f * tailLift;
+        // 受惊时已经扬起的尾尖不再叠加一次完整的落地回弹。
+        float kick = activity == Landing
+            ? 1.4f * (1 - Math.Clamp(tailLift, 0, 1)) * MathF.Sin(MathF.PI * Progress) : 0;
         var lag = step == 0 ? Vector2.Zero :
             Vector2.Clamp((previousFeet - feet) / Size * 6, new(-.7f), new(.7f));
         previousFeet = feet;
         // 与摆动在同一拍采样；同一步内挪动工作区或抓点只平移根部。
         tailRoom = (feet.X - desk.Left, desk.Left + desk.Width - feet.X);
         float sit = Sit;
+        float swing = tailSwing * (action == Held ? .85f : 1 - .22f * sit);
         for (int i = 0; i < joints.Length; i++)
         {
             float t = i / 15f;
@@ -67,18 +79,18 @@ public sealed partial class Simulation
             var (oldSide, oldAngle, oldReach, oldSway) = joints[i];
             reach = float.Lerp(oldReach, reach, .5f);
             sway = float.Lerp(oldSway, sway, .28f);
-            float projection = float.Lerp(side, -facing * (.84f - .07f * sway), reach);
-            float angle = RestAngles[i] * (MathF.PI / 180);
-            // 行走时松开静息弧，尾根下垂、末段舒展。越向梢部越柔软，可以从下凹摆到上挑。
-            angle = float.Lerp(angle, .8f - .85f * t, reach);
-            angle += sway * (.18f + 1.5f * t * t);
-            angle = float.Lerp(angle, .11f + .37f * MathF.Cos(MathF.Tau * t), sit);
-            // 拎起时保留根部的向外弧度，让梢部自然挂下，而不是整条挤在地面。
-            if (action == Held)
-                angle = float.Lerp(angle, .22f + 1.45f * t, .64f);
-            angle += breath + (1 - reach) * (tilt + hook * t * t);
-            angle += t * (.55f * lag.Y - .48f * lag.X * side);
-            // 步波之外还有局部惯性。先滤角度再投影，勾尾时不会缩成一点再翻转。
+            // 重力决定大致朝向，弯曲由沿尾传播的波产生。上下摆和景深错开四分之一周期。
+            var (sin, cos) = MathF.SinCos(tailPhase - 5 * t);
+            float depth = 1 - (.22f - .14f * swing * cos) * (1 - t * t);
+            float projection = tailSide * float.Lerp(depth, .84f - .07f * sway, reach);
+            float angle = action == Held ? .64f + .13f * t :
+                float.Lerp(.63f - .28f * t, .095f - .10f * t, sit);
+            angle -= tailLift * (.2f + 1.14f * t) * (1 - .42f * sit);
+            angle = float.Lerp(angle, .8f - .85f * t + .055f * breath, reach);
+            angle += swing * sin * (.12f + .49f * t * t) * (1 - .85f * reach);
+            angle += sway * (.18f + 1.5f * t * t) - kick * t * t;
+            angle += t * (.55f * lag.Y - .48f * lag.X * tailSide);
+            // 先滤角度再投影，让心尖顺着最后一节转动。
             float gain = step == 0 ? 1 : 1 / (2 + 8.7f * t);
             joints[i] = (float.Lerp(oldSide, projection, gain), float.Lerp(oldAngle, angle, gain), reach, sway);
         }
