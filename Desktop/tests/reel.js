@@ -113,11 +113,13 @@ function shot(cr, step, section) {
         cr.setSourceRGB(.95, .944, .96);
         cr.paint();
         view(cr, frame, [0, 0, 765, H], 382, 790, 2.55);
-        view(cr, frame, [771, 0, 829, H], 1185, 790, 4.05);
+        // 朝行进方向偏移脚下锚点，给身后展开的尾巴留空；镜头不追着尾尖晃动。
+        const anchor = 1185 + (section === 2 ? -76 : 76);
+        view(cr, frame, [771, 0, 829, H], anchor, 790, 3.5);
         text(cr, section === 2 ? '左转与起步' : '右行与收步', 126, 44, 31);
         text(cr, '慢放     0.5 ×', 554, 51, 24, accent);
         text(cr, '跟拍    /    全身', 62, 828, 23);
-        text(cr, '手腕、发束与裙摆', 812, 828, 23);
+        text(cr, '手腕、发束、裙摆与尾尖', 812, 828, 23);
         text(cr, '每小格 10 逻辑像素', 1332, 831, 21, quiet);
     }
     text(cr, `0${section}`, 61, 44, 31, accent);
