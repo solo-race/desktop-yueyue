@@ -56,6 +56,7 @@ def build(inputs, out):
     studies = [out / 'Rest.blend', out / 'Read.blend', out / 'Work.blend']
     sit = out / 'Sit.blend'
     manifest = json.loads((out / 'props.json').read_bytes())
+    stills = manifest['stills']
     hands, roots = check.crown(reopen(model))
     report = dict(units='mm', horn_last_ring_head_hair=roots, blender=bpy.app.version_string)
     for path in studies:
@@ -65,18 +66,15 @@ def build(inputs, out):
             rest = {n: _world(o) for n, o in check.meshes().items()}
     report['Sit'] = check.gesture(reopen(sit), hands, rest)
     folder = out.joinpath('preview')
-    labels = list(manifest['assets'])
     for path in [model, *studies]:
         scene = reopen(path)
         scene.render.use_persistent_data = True
         name = path.stem
-        studio.still(scene, folder, name, 32)
-        labels.append(name)
+        stills.append(studio.still(scene, folder, name, 32).name)
         for label, frame, focus in DETAILS[name]:
             studio.frame(scene, frame, 1440, 1440 if name == 'Yueyue' else 1050, focus=focus)
-            studio.still(scene, folder, label, 32)
-            labels.append(label)
-    report['stills'] = [label+'.png' for label in labels]
+            stills.append(studio.still(scene, folder, label, 32).name)
+    report['stills'] = stills
     assert all((folder / file).stat().st_size for file in report['stills'])
     report['video'] = video(reopen(sit), folder / 'Sit.mp4')
     (out / 'vesper.json').write_text(json.dumps(report, indent=2), encoding='utf-8')

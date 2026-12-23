@@ -16,6 +16,12 @@ SHOTS = {
     'Book': (0, 0, .016, .436, 158, 56),
     'Volume': (0, 0, .016, .313, 156, 52),
 }
+DETAILS = {
+    'Desk': [('Stone', (.649, .339, .643, .131, 161, 9)),
+             ('Pull', (.64, .284, .644, .396, 151, 17)),
+             ('Top', (.59, .04, .719, .738, 140, 46))],
+    'Chair': [('Stile', (.233, .41, .978, .624, 38, 12))],
+}
 
 
 def inspect(path, name):
@@ -50,7 +56,7 @@ def build(inputs, out):
              out / 'Book.blend', out / 'Volume.blend']
     preview = out.joinpath('preview')
     preview.mkdir()
-    assets = {}
+    assets, stills = {}, []
     assert layout.PROPS.keys() == SHOTS.keys() == {p.stem for p in paths}
     for path in paths:
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -65,9 +71,15 @@ def build(inputs, out):
         if name in ('Volume', 'Book'):
             scene.view_settings.exposure = -.85
         png = studio.still(scene, preview, name, 24 if size == 1600 else 16)
+        stills.append(png.name)
         with bpy.context.temp_override(id=kit.group):
             bpy.ops.ed.lib_id_load_custom_preview(filepath=str(png))
         studio.save(path, kit.root)
         assets[name] = inspect(path, name)
-    manifest = dict(units='mm', forward=[0, -1, 0], assets=assets, layouts=layout.LAYOUT)
+        # Use the reopened material graphs; keep the saved asset camera full-length.
+        for label, shot in DETAILS.get(name, ()):
+            scene = bpy.context.scene
+            studio.frame(scene, shot, 1080, 1080, lens=125)
+            stills.append(studio.still(scene, preview, label, 24).name)
+    manifest = dict(units='mm', forward=[0, -1, 0], assets=assets, layouts=layout.LAYOUT, stills=stills)
     (out / 'props.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
