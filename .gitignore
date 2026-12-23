@@ -5,3 +5,9 @@ __pycache__/
 /local/
 *.blend
 *.blend[0-9]*
+.env
+.env.local
+*.env
+env
+secrets
+.env.*
