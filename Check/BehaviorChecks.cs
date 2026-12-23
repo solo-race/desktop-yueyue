@@ -209,9 +209,26 @@ static partial class Checks
         t.Expect(tail.Root == t.State.Feet - new Vector2(0, 49) &&
             tail.Heart.Y > tail.Root.Y && tail.Heart.X < tail.P13.X,
             "尾根应藏在骨盆后，初始尾尖自然垂向身外");
-        var shifted = new Trial(desk: new Workspace(-840, -500, 840, 500)).State.Pose.Tail;
+        var desk = new Workspace(-840, -500, 840, 500);
+        var shifted = new Trial(desk: desk).State.Pose.Tail;
         t.Expect(Vector2.Distance(tail.Heart - tail.Root, shifted.Heart - shifted.Root) < .001f,
             "负原点改变了静息姿态");
+
+        // 输入可能落在两个模拟步之间；松手也可能是这一拍唯一的新位置。
+        foreach (var kind in new[] { Pointer.Move, Pointer.Up })
+        {
+            var drag = new Trial(desk: desk);
+            var hand = drag.Hand;
+            drag.Send(Pointer.Down, hand);
+            drag.Send(kind, hand - new Vector2(420, 80));
+            drag.Expect(drag.State.Step == 0 && drag.State.Pose.Tail.Heart.X >= desk.Left + .07f * drag.Sim.Size,
+                $"同拍 {kind} 时尾尖越过左边缘");
+            if (kind == Pointer.Move)
+            {
+                drag.Send(Pointer.Move, hand);
+                drag.Expect(drag.State.Pose.Tail == shifted, "同拍拖回原位应恢复尾形，不推进轻摆");
+            }
+        }
 
         Vector2 previous = tail.Heart;
         void CheckHook(Frame f)

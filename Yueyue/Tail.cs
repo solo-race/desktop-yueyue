@@ -8,7 +8,7 @@ public sealed partial class Simulation
 {
     private readonly (float Side, float Angle, float Reach, float Sway)[] joints = new (float, float, float, float)[16];
     private Vector2 previousFeet;
-    private (float Left, float Right) tailRoom;
+    private Workspace tailDesk;
     private float tailPhase, tailRate, tailSwing, tailLift;
     private float tailSide = -1;
 
@@ -68,8 +68,7 @@ public sealed partial class Simulation
         var lag = step == 0 ? Vector2.Zero :
             Vector2.Clamp((previousFeet - feet) / Size * 6, new(-.7f), new(.7f));
         previousFeet = feet;
-        // 与摆动在同一拍采样；同一步内挪动工作区或抓点只平移根部。
-        tailRoom = (feet.X - desk.Left, desk.Left + desk.Width - feet.X);
+        tailDesk = desk;
         float sit = Sit;
         float swing = tailSwing * (action == Held ? .85f : 1 - .22f * sit);
         for (int i = 0; i < joints.Length; i++)
@@ -124,7 +123,10 @@ public sealed partial class Simulation
             left = MathF.Min(left, p[i + 1].X);
             right = MathF.Max(right, p[i + 1].X);
         }
-        float scale = MathF.Min(EdgeScale(tailRoom.Left, feet.X - left), EdgeScale(tailRoom.Right, right - feet.X));
+        // 仅调整工作区、仍能按原路线走时，保持这一拍不变。拖放则按新锚点立即收尾。
+        var area = activity is Walking or Turning && feet.X == previousFeet.X ? tailDesk : desk;
+        float scale = MathF.Min(EdgeScale(feet.X - area.Left, feet.X - left),
+            EdgeScale(area.Left + area.Width - feet.X, right - feet.X));
         if (scale < 1)
             for (int i = 1; i < p.Length; i++)
                 p[i].X = feet.X + scale * (p[i].X - feet.X);
