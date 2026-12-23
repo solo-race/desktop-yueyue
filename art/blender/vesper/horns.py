@@ -37,41 +37,70 @@ def shell():
     arc = np.r_[0., np.linalg.norm(np.diff(path, axis=0), axis=1).cumsum()]
     arc /= arc[-1]
     cuts = [.125, .22, .32, .415, .51, .6, .685, .763, .831]
-    profile = [(0, .973), (.11, .986), (.32, 1.), (.6, 1.035), (.78, 1.064),
-               (.84, 1.068), (.89, 1.059), (.94, 1.014), (.98, .973)]
+    profile = [(0, .897), (.065, .927), (.24, .962), (.53, 1.024), (.72, 1.108),
+               (.8, 1.127), (.86, 1.099), (.935, .984), (.972, .909)]
     rings = [(0, .93), (.06, .99)]
     for a, b in zip(cuts, cuts[1:]):
         rings.extend((a+(b-a)*t, r) for t, r in profile)
-    rings.extend([(.831, .973), (.85, .99), (.88, 1.), (.92, 1.), (.96, 1.), (.985, 1.)])
+    rings.extend([(.831, .897), (.85, .962), (.88, 1.), (.92, 1.), (.96, 1.), (.985, 1.)])
     n = 72
-    verts, pigments = [], []
+    verts, pigments, grain = [], [], []
     for u, swell in rings:
         for j in range(n):
             a = tau*j/n
             # Stagger the lips towards the two sides of the dorsal ridge.
             t = u + (.014*sin(3*a+.5+u*4) - .019*cos(2*a))*sin(u*pi)
             x, z, i, h, y, r = (np.interp(t, arc, col) for col in rail.T)
-            q = swell*(1+.023*cos(5*a-3*u)+.009*sin(11*a+u*4))
+            # Let the flared rim die down on the tight inside radius.
+            rim = (swell-1)*(.67+.33*cos(a))
+            keel = (.5+.5*cos(5*a-3*u+.31*sin(2*a+5*u)))**6
+            q = (1+rim)*(1+min(1, u*8)*(.1*keel-.022+.013*sin(11*a+u*4)))
             verts.append(((x+i+q*cos(a)*(x-i))/2, y+r*q*sin(a), (z+h+q*cos(a)*(z-h))/2))
-            pigments.append((.41 + 8.4*(swell-.973) + .28*u)
-                            * (1+.085*cos(17*a+u*7)+.044*sin(29*a-4*u)))
-    faces = walls(n, len(rings))[:-1]
+            pigments.append(.95 + 1.6*rim + .09*u)
+            # Wrap the grain around a tapered virtual cylinder. No UV seam,
+            # and the striae follow the elbow even in an animated snapshot.
+            radius = 10*(1-.8*u**3)
+            grain.append((radius*cos(a), radius*sin(a), 19*t))
+    faces = walls(n, len(rings))[1:-1]
     start = len(verts)-n
     faces.extend((start+j, start+(j+1) % n, len(verts)) for j in range(n))
     verts.append(path[-1, [0, 2, 1]])
     pigments.append(1.2)
-    return np.asarray(verts), faces, np.asarray(pigments)
+    grain.append((0, 0, 19))
+    # Triangulate the slanted root explicitly rather than leave a wide
+    # nearly coplanar n-gon to be tessellated differently after a head turn.
+    faces.extend(((j+1) % n, j, len(verts)) for j in range(n))
+    verts.append(path[0, [0, 2, 1]] - [2, 0, 1.4])
+    pigments.append(.8)
+    grain.append((0, 0, 0))
+    return np.asarray(verts), faces, np.asarray(pigments), np.asarray(grain, 'f')
 
 
 def umber():
-    mat = material('Vesper / burnt umber', '39231a', .43)
+    mat = material('Vesper / burnt umber', '2b1210', .585)
     nodes = mat.node_tree.nodes
+    link = mat.node_tree.links.new
     p = nodes['Principled BSDF']
-    p.inputs['Specular IOR Level'].default_value = .25
+    p.inputs['Specular IOR Level'].default_value = .23
     n = nodes.new('ShaderNodeVertexColor')
     n.layer_name = 'Growth'
-    n.location = (-370, 270)
-    mat.node_tree.links.new(n.outputs[0], p.inputs['Base Color'])
+    n.location = (-380, 310)
+    coords = nodes.new('ShaderNodeAttribute')
+    coords.attribute_name = 'Keratin'
+    coords.location = (-920, 30)
+    fibre = nodes.new('ShaderNodeTexNoise')
+    fibre.location = (-670, 60)
+    fibre.inputs['Scale'].default_value = 1.3
+    fibre.inputs['Detail'].default_value = 3.
+    fibre.inputs['Roughness'].default_value = .62
+    link(coords.outputs['Vector'], fibre.inputs['Vector'])
+    link(n.outputs['Color'], p.inputs['Base Color'])
+    tooth = nodes.new('ShaderNodeBump')
+    tooth.location = (-360, -70)
+    tooth.inputs['Distance'].default_value = .00085
+    tooth.inputs['Strength'].default_value = .54
+    link(fibre.outputs['Fac'], tooth.inputs['Height'])
+    link(tooth.outputs['Normal'], p.inputs['Normal'])
     return mat
 
 
@@ -109,16 +138,19 @@ def fit(scene):
     pair.group.asset_clear()  # fitted to the live crown, not a prop
     pair.root.parent = pivot
     pair.root.matrix_parent_inverse = pivot.matrix_world.inverted()
-    verts, faces, value = shell()
+    verts, faces, value, grain = shell()
     mat = umber()
     color = np.tile(mat.diffuse_color, (len(value), 1))
     color[:, :3] *= value[:, None]
     for sign, label in SIDES:
         xyz = verts * [sign, 1, 1] + [CENTRE.x, 0, 0]
-        ob = pair.mesh('Horn.'+label, xyz-xyz[0], faces if sign>0 else [f[::-1] for f in faces],
-                       mat, center=xyz[0], smooth=True)
+        root = xyz[:72].mean(axis=0)
+        ob = pair.mesh('Horn.'+label, xyz-root, faces if sign>0 else [f[::-1] for f in faces],
+                       mat, center=root, smooth=True)
         ob['motion_group'] = 'UP'
         paint = ob.data.color_attributes.new(name='Growth', type='FLOAT_COLOR', domain='POINT')
         paint.data.foreach_set('color', color.astype('f').ravel())
+        field = ob.data.attributes.new('Keratin', 'FLOAT_VECTOR', 'POINT')
+        field.data.foreach_set('vector', grain.ravel())
     bpy.context.view_layer.update()
     return pair

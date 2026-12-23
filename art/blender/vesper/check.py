@@ -39,6 +39,7 @@ def crown(scene):
     for ob in (left, right):
         assert ob.parent.parent == scene.objects['MF | 01.00 | parted scalp lining'].parent
         assert ob.data.color_attributes['Growth'].domain == 'POINT'
+        assert ob.data.attributes['Keratin'].domain == 'POINT'
         horn = BVHTree.FromPolygons(_world(ob), [f.vertices[:] for f in ob.data.polygons])
         assert not horn.overlap(horn)
         # Contact is intended through the buried base and the first plate only.
@@ -52,8 +53,12 @@ def crown(scene):
 
 
 def meshes():
-    return {o.name[4:]: o for o in bpy.data.collections['Vesper | Yueyue'].objects
-            if o.type == 'MESH'}
+    parts = {o.name[4:]: o for o in bpy.data.collections['Vesper | Yueyue'].objects
+             if o.type == 'MESH'}
+    for side in 'LR':
+        horn = parts['Vesper | horns / Horn.'+side].data
+        assert horn.color_attributes['Growth'].domain == horn.attributes['Keratin'].domain == 'POINT'
+    return parts
 
 
 def fitting(scene, mode, hands):
