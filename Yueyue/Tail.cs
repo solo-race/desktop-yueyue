@@ -10,7 +10,72 @@ public sealed partial class Simulation
     private Vector2 previousFeet;
     private Workspace tailDesk;
     private float tailPhase, tailRate, tailSwing, tailLift;
-    private float tailSide = -1;
+    private readonly Random tailRandom;
+    private int tailTarget = -1, sweepTicks = TurnTicks, idleTailWait;
+    private long nextSweep;
+    private float tailYaw = -1;
+
+    // 返回绕到另一侧所用的拍数。只在正面休息时主动选边，空间不够就留在原侧。
+    private int ChooseSweepTicks()
+    {
+        float left = feet.X - desk.Left;
+        float right = desk.Width - left;
+        var (here, other) = tailTarget < 0 ? (left, right) : (right, left);
+        if (other < .42f * Size) return 0;
+        if (here < .35f * Size) return TurnTicks;
+        if (step < nextSweep) return 0;
+
+        // 开心时轻快甩过去，得意时先扬起，再慢慢展示到另一边。
+        const int happySweep = 32, proudSweep = 52;
+        var mood = Mood;
+        if (mood == Happy && happyUntil - step >= happySweep) return happySweep;
+        if (mood == Proud && age >= 14 && proudUntil - step >= proudSweep) return proudSweep;
+        if (mood is not (Calm or Grumpy)) return 0;
+        if (Attentive)
+        {
+            // 只回应真正停住的指针。平静时跟着看，不满则躲开，居中不选边。
+            float offset = (focus.X - feet.X) * tailTarget;
+            if (dwell < DwellTicks || MathF.Abs(offset) < .05f * Size) return 0;
+            if (mood == Grumpy) return offset > 0 ? 36 : 0;
+            return offset < 0 ? 46 : 0;
+        }
+
+        // 随机等待只计平静的空闲拍，不把整段路途算成等待。
+        if (mood == Grumpy) return 0;
+        if (idleTailWait > 0) idleTailWait--;
+        if (activity == Seated && age + Hz > DrowsyTicks) return 0;
+        return idleTailWait == 0 ? Hz : 0;
+    }
+
+    private float TickTailSide()
+    {
+        int ticks = 0;
+        if (activity is Turning or Walking)
+        {
+            // 行进优先：已在身后就不必翻面，途中变更目标也从当前角度转过去。
+            if (tailTarget != -direction) ticks = TurnTicks;
+        }
+        else if (step > 0 && tailYaw == tailTarget && activity is Idle or Looking or Seated)
+        {
+            ticks = ChooseSweepTicks();
+            // 留够完整的一次过背，不在即将出发时探出一半又折回。
+            if (duration - age < Math.Max(ticks, TurnTicks)) ticks = 0;
+        }
+
+        if (ticks > 0)
+        {
+            tailTarget = -tailTarget;
+            sweepTicks = ticks;
+            nextSweep = step + ticks + Hz;
+        }
+        if (step == 0 || ticks > 0)
+            idleTailWait = tailRandom.Next(3 * Hz, 6 * Hz) + (int)(2 * Hz * fatigue);
+
+        // -1 和 +1 分别是屏幕左、右。匀速扫过半圈，投影在两端自然减速。
+        float rate = 2f / sweepTicks;
+        tailYaw += Math.Clamp(tailTarget - tailYaw, -rate, rate);
+        return MathF.Sin(tailYaw * (MathF.PI / 2));
+    }
 
     private void TickTailMood(float breath)
     {
@@ -50,13 +115,10 @@ public sealed partial class Simulation
     {
         float breath = MathF.Sin(step % 210 * (MathF.Tau / 210));
         TickTailMood(breath);
-        // 换向时从背后绕过。在中途按住或松开，仍以转身的速度走完侧移。
         var (action, phase) = Body;
-        float side = -facing;
-        if (activity == Turning && clip == TravelClip.TurnOut && reversing)
-            side *= MathF.Abs(MathF.Cos(phase * MathF.PI));
-        const float turnRate = MathF.PI / TurnTicks;
-        tailSide += Math.Clamp(side - tailSide, -turnRate, turnRate);
+        float tailSide = TickTailSide();
+        // 从裙后绕过时略微提起下垂部分，心尖不从双腿之间探出来。
+        float drop = 1 - .8f * (1 - tailSide * tailSide);
 
         var (reach, sway) = WalkDrive(action, phase);
         // 按住时身体可以停在半步，尾巴仍会逐渐回到轻摆。
@@ -89,6 +151,7 @@ public sealed partial class Simulation
             angle += swing * sin * (.12f + .49f * t * t) * (1 - .85f * reach);
             angle += sway * (.18f + 1.5f * t * t) - kick * t * t;
             angle += t * (.55f * lag.Y - .48f * lag.X * tailSide);
+            if (angle > 0) angle *= drop;
             // 先滤角度再投影，让心尖顺着最后一节转动。
             float gain = step == 0 ? 1 : 1 / (2 + 8.7f * t);
             joints[i] = (float.Lerp(oldSide, projection, gain), float.Lerp(oldAngle, angle, gain), reach, sway);

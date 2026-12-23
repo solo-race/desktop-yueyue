@@ -11,7 +11,6 @@ public sealed partial class Simulation
     private const int StrideTicks = 72, RampTicks = 12, TurnTicks = 40;
     private TravelClip clip;
     private int direction;
-    private bool reversing;
     private float walkStart, startPhase, gait;
     private float pickupX;
     private (Activity Activity, int Age, int Duration, Vector2 Velocity) paused;
@@ -119,7 +118,6 @@ public sealed partial class Simulation
                 Stand(Reason.Pause);
                 return;
             }
-            reversing = direction != facing;
             float target = feet.X + direction * steps * (StrideLength / 2) * Size;
             plan = new(Intent.Walk, sulking ? Reason.Upset : Reason.Wander, target);
             StartTravel(TurnOut, TurnTicks);

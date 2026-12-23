@@ -18,9 +18,10 @@ static partial class Checks
         Attention();
         MoodAndTail();
         TailMotion();
+        TailSides();
         GentleTail();
         WalkingTail();
-        Console.WriteLine("通过：掠过与停留、转身视线、短期记忆、心情与轻摆、尾节长度、行走反弯与收步余摆");
+        Console.WriteLine("通过：掠过与停留、转身视线、短期记忆、心情与换侧、轻摆、尾节长度、行走反弯与收步余摆");
         Stability();
     }
 
@@ -48,6 +49,8 @@ static partial class Checks
                 proud |= f.Pose.Expression == Proud;
                 drowsy |= f.Pose.Expression == Drowsy;
                 wide.Expect(f.Grounded && f.Contact != Contact.None, "自主活动不应离地");
+                if (f.Activity == Walking)
+                    wide.Expect(TailX(f) * f.Facing < 0, "行进时尾巴应跟在身后");
                 if (last.Plan.Intent == Intent.Walk && f.Plan.Intent != Intent.Walk)
                     wide.Expect(f.Plan.Reason == Reason.Arrived && f.Feet.X == last.Plan.TargetX
                         && last.Pose.Travel.Clip == TravelClip.TurnIn
@@ -172,6 +175,8 @@ static partial class Checks
         }
         float normal = Swing(calm), happy = Swing(tapped);
         tapped.Expect(normal > 0 && happy > normal, $"开心时尾尖摆幅应增大：平静={normal} 开心={happy}");
+        tapped.Expect(TailX(tapped.State) > 25 && TailX(calm.State) < -25,
+            "开心时应趁轻点的兴头换边，不必等待指针停留");
         for (int i = 0; i < 14; i++)
         {
             Tap(tapped);
@@ -239,7 +244,8 @@ static partial class Checks
             t.Expect(Vector2.Distance(tip.P15, tip.Heart) > .037f * t.Sim.Size,
                 "原地勾尾时末节不能缩短并反转");
         }
-        t.Send(Pointer.Move, t.Hand);
+        // 指针停在尾巴所在的一侧，只勾尾，不绕到背后。
+        t.Send(Pointer.Move, t.Hand - Vector2.UnitX * 24);
         t.Steps(25, CheckHook);
         t.Expect(t.State.Pose.Attentive && t.State.Pose.Tail.Heart.Y > tail.Root.Y,
             "指针引起注意时尾尖不能瞬移");
@@ -258,7 +264,7 @@ static partial class Checks
         t.Expect(t.State.Pose.Tail.Heart.Y < atLanding - 5, "落地应甩起尾尖");
 
         var turn = new Trial();
-        turn.Until(f => f.Activity == Turning, 120 * Simulation.Hz, "未出现转身");
+        turn.Until(NeedsTailTurn, 120 * Simulation.Hz, "未出现需要换边的转身");
         var before = turn.State.Pose.Tail;
         bool behind = false;
         turn.Steps(40, f =>
@@ -269,6 +275,68 @@ static partial class Checks
             before = now;
         });
         turn.Expect(behind, "转身时尾巴没有绕过背后");
+
+        turn.Until(f => f.Pose.Travel.Clip == TravelClip.TurnOut && f.Progress == 0 && !NeedsTailTurn(f),
+            120 * Simulation.Hz, "没有遇到尾巴已在身后的转身");
+        int direction = turn.State.Pose.Travel.Direction;
+        turn.Steps(40, f => turn.Expect(TailX(f) * direction < -15, "已在身后时不应多绕一次"));
+    }
+
+    private static float TailX(Frame f) => f.Pose.Tail.Heart.X - f.Pose.Tail.Root.X;
+
+    private static bool NeedsTailTurn(Frame f) => f.Pose.Travel.Clip == TravelClip.TurnOut
+        && f.Progress == 0 && TailX(f) * f.Pose.Travel.Direction > 0;
+
+    private static void TailSides()
+    {
+        // 两张桌面都走不出一步。只有一张能舒展开；是否抽签不应改变身体的选择。
+        var open = new Trial(desk: new Workspace(-60, 0, 120, 320));
+        var narrow = new Trial(desk: new Workspace(-40, 0, 80, 320));
+        var last = open.State;
+        bool reachedRight = false, returned = false;
+        open.Steps(30 * Simulation.Hz, f =>
+        {
+            narrow.Steps(1);
+            var other = narrow.State;
+            open.Expect(f == (other with { Pose = other.Pose with { Tail = f.Pose.Tail } }),
+                "换边抽签改变了身体动作");
+            narrow.Expect(TailX(other) < 0, "空间不足时不应来回换边");
+            open.Expect(MathF.Abs(TailX(f) - TailX(last)) < .05f * open.Sim.Size, "换侧时尾尖瞬移");
+            if (MathF.Abs(TailX(f)) < .05f * open.Sim.Size)
+            {
+                open.Expect(f.Pose.Expression == Calm && !f.Pose.Attentive &&
+                    f.Activity is Idle or Looking or Seated, "自发过背应发生在清醒休息时");
+                open.Expect(f.Pose.Tail.Heart.Y - f.Pose.Tail.Root.Y < .16f * open.Sim.Size,
+                    "从裙后绕过时尾尖垂到了腿间");
+            }
+            reachedRight |= TailX(f) > .3f * open.Sim.Size;
+            returned |= reachedRight && TailX(f) < -.3f * open.Sim.Size;
+            last = f;
+        });
+        open.Expect(returned, "无输入时尾巴没有自主换到另一侧再回来");
+
+        var look = new Trial();
+        look.Send(Pointer.Move, look.Hand);
+        look.Steps(75);
+        look.Expect(look.State.Pose.Attentive && TailX(look.State) > 30, "专注后尾尖没有跟向右侧指针");
+        look.Send(Pointer.Move, look.Hand - Vector2.UnitX * 24);
+        look.Steps(45);
+        look.Expect(look.State.Pose.Eyes.X < 0 && TailX(look.State) > 30, "指针换边时尾巴不应立即折返");
+        look.Steps(75);
+        look.Expect(TailX(look.State) < -30, "重新停稳后未跟向左侧指针");
+
+        var upset = new Trial();
+        var hand = upset.Hand;
+        var far = hand + Vector2.UnitX * 60;
+        upset.Send(Pointer.Down, hand);
+        upset.Ramp(hand, far, 3);
+        upset.Ramp(far, hand, 3);
+        upset.Steps(26);
+        upset.Send(Pointer.Up, hand);
+        upset.Send(Pointer.Move, hand - Vector2.UnitX * 24);
+        upset.Steps(70);
+        upset.Expect(upset.State.Pose.Expression == Grumpy && upset.State.Pose.Eyes.X < 0 &&
+            TailX(upset.State) > 25, "不满时应看向左侧指针，却把尾巴让到右侧");
     }
 
     // 外半段相对自身弦线的有符号弯度。仅旋转一条固定弧线不能改变符号。
@@ -303,8 +371,10 @@ static partial class Checks
         var t = new Trial(size: 240, desk: new Workspace(0, 0, 720, 520));
         float idle = Sway(t, 2 * Simulation.Hz - 1);
         t.Until(f => f.Pose.Expression == Proud, 90 * Simulation.Hz, "没有得意地到达");
+        float entry = TailX(t.State);
         t.Steps(Simulation.Hz);
         t.Expect(t.State.Pose.Tail.Heart.Y < t.State.Pose.Tail.Root.Y, "得意时没有抬尾");
+        t.Expect(entry * TailX(t.State) < 0, "得意时没把扬起的尾尖展示到另一侧");
         t.Until(f => f.Pose.Expression == Drowsy, 90 * Simulation.Hz, "没有坐着犯困");
         t.Steps(36);
         float sleepy = Sway(t, 4 * Simulation.Hz);
@@ -313,7 +383,8 @@ static partial class Checks
 
         // 正好在换向中点按住，身体停在原拍，尾尖不能一直藏在背后。
         var held = new Trial();
-        held.Until(f => f.Activity == Turning && f.Progress == .5f, 90 * Simulation.Hz, "没有转身");
+        held.Until(NeedsTailTurn, 90 * Simulation.Hz, "没有需要换边的转身");
+        held.Until(f => f.Progress == .5f, 24, "转身尚未到达中点");
         held.Send(Pointer.Down, held.Hand);
         held.Steps(Simulation.Hz);
         Sway(held, 4 * Simulation.Hz);

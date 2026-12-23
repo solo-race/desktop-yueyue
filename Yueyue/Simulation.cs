@@ -30,6 +30,8 @@ public sealed partial class Simulation
         desk = workspace;
         Size = size;
         random = new Random(seed);
+        // 摆尾的抽签不能改变下一次出行、休息或轻点的结果。
+        tailRandom = new Random(~seed);
         feet = new(desk.Left + desk.Width / 2, desk.Floor);
         Begin(Idle, 2 * Hz);
         TickPose();

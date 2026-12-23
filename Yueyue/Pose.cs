@@ -6,6 +6,7 @@ namespace Yueyue;
 
 public sealed partial class Simulation
 {
+    private const int DwellTicks = 21, DrowsyTicks = 2 * Hz;
     private Vector2? stillPoint;
     private Vector2 focus, eyes, head;
     private int dwell;
@@ -16,7 +17,7 @@ public sealed partial class Simulation
         : displeasure > 0 ? Grumpy
         : step < happyUntil ? Happy
         : step < proudUntil ? Proud
-        : activity == Seated && age >= 2 * Hz && !Attentive ? Drowsy : Calm;
+        : activity == Seated && age >= DrowsyTicks && !Attentive ? Drowsy : Calm;
 
     private void ReactToTap()
     {
@@ -59,7 +60,7 @@ public sealed partial class Simulation
         displeasure = MathF.Max(0, displeasure - Dt / 12);
         Vector2 eyeOrigin = feet - new Vector2(0, Size * (.84f - .37f * Sit));
         // 同一停留点只触发一次。持握和落地中不计时。
-        if (!Interrupted && stillPoint is { } p && dwell < 21 && ++dwell == 21
+        if (!Interrupted && stillPoint is { } p && dwell < DwellTicks && ++dwell == DwellTicks
             && Vector2.Distance(p, eyeOrigin) <= 2.4f * Size)
         {
             focus = p;
