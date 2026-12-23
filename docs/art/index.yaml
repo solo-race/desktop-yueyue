@@ -88,3 +88,9 @@ recipes:
     source: art/blender/vesper/props.py
     placements: art/blender/vesper/layout.py
     private_inputs: []
+  vesper:
+    purpose: 恶魔角试装、顺裙落座、阅读与操作电脑
+    source: art/blender/vesper/fitting.py
+    horns: art/blender/vesper/horns.py
+    sitting: art/blender/vesper/sitting.py
+    private_inputs: [cove, inventory, crescent]
