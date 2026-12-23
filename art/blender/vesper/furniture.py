@@ -2,54 +2,26 @@
 from math import cos, exp, pi, sin, sqrt, tau
 from types import SimpleNamespace
 
-from .form import material, rgb, walls
+from .form import material, walls
+from .joinery import brass, facing, garnet, walnut
 
 
 def _finish(k, upholstered):
     def make(name, *args):
         return material(k.root.name + ' / ' + name, *args)
 
-    def grain(name, low, high, stretch):
-        # Object coordinates keep the cut of the grain fixed when summoned.
-        m = make(name, low, .36 if upholstered else .47)
-        tree = m.node_tree
-        coords = tree.nodes.new('ShaderNodeTexCoord')
-        mill = tree.nodes.new('ShaderNodeVectorMath')
-        mill.operation = 'MULTIPLY'
-        mill.inputs[1].default_value = stretch
-        noise = tree.nodes.new('ShaderNodeTexNoise')
-        noise.inputs['Scale'].default_value = 1
-        noise.inputs['Distortion'].default_value = .65
-        ramp = tree.nodes.new('ShaderNodeValToRGB')
-        for stop, color, pos in zip(ramp.color_ramp.elements, (low, high), (.25, .75)):
-            stop.color, stop.position = rgb(color), pos
-        wood = tree.nodes['Principled BSDF']
-        wood.inputs['Coat Weight'].default_value = .15 if upholstered else .09
-        wood.inputs['Coat Roughness'].default_value = .31 if upholstered else .44
-        for x, node in enumerate((coords, mill, noise, ramp)):
-            node.location = (-1340 + x*254, 330)
-        tree.links.new(coords.outputs['Object'], mill.inputs[0])
-        tree.links.new(mill.outputs[0], noise.inputs['Vector'])
-        tree.links.new(noise.outputs['Fac'], ramp.inputs[0])
-        tree.links.new(ramp.outputs[0], wood.inputs['Base Color'])
-        return m
-
-    if upholstered:
-        cloth = make('Mulberry velvet', '641d35', .84)
-        pile = cloth.node_tree.nodes['Principled BSDF'].inputs
-        pile['Sheen Weight'].default_value = .37
-        pile['Sheen Tint'].default_value = rgb('bd6277')
-    else:
-        cloth = make('Oxblood leather', '502632', .67)
-        cloth.node_tree.nodes['Principled BSDF'].inputs['Specular IOR Level'].default_value = .32
+    label = k.root.name + ' / '
     return SimpleNamespace(
-        wood=grain('Black walnut', '271a22', '4a3035', (170, 170, 6)),
-        cut=grain('Crosscut rail', '352329', '543338', (5, 133, 170)),
-        ebony=make('Ebonised moulding', '23171e', .34),
-        brass=make('Aged brass', 'bb8b5e', .34, .72),
-        bronze=make('Patina', '73503c', .44, .46),
-        gem=make('Garnet', 'a6203a', .19, .33),
-        facing=cloth, welt=make('Silk braid', 'a34755', .54) if upholstered else None)
+        wood=walnut(label+'Black walnut', 'Z'),
+        cut=walnut(label+'Long rail', 'X'),
+        side=walnut(label+'Return rail', 'Y'),
+        ebony=walnut(label+'Ebonised moulding', 'X', dark=True),
+        brass=brass(label+'Burnished brass'),
+        bronze=brass(label+'Oxidised brass', recessed=True),
+        gem=garnet(label+'Pyrope'),
+        inset=garnet(label+'Foil-backed inlay', flush=True) if not upholstered else None,
+        facing=facing(label+('Mulberry velvet' if upholstered else 'Oxblood leather'), upholstered),
+        welt=make('Silk braid', 'a34755', .54) if upholstered else None)
 
 
 def _bend(a, b, c, d, n=16):
@@ -100,8 +72,35 @@ def _leg(k, m, x, y, height, size, splay):
             f.material_index = profile[(i-1)//n][2]
 
 
+def _jewel(k, m, place, x, y, z, r):
+    # A low twelve-sided rose in a stepped collet. The brass under the
+    # pavilion reflects warm light through the crown rather than a flat decal.
+    def polar(a, radius, h):
+        return place(x+r*radius*cos(a), y+r*radius*sin(a), z+h*r)
+
+    n = 12
+    cut = [(.12,-.41,0), (.8,-.078,.5), (1,.12,0), (1,.175,0),
+           (.735,.495,.5), (.412,.625,0)]
+    points = [polar(tau*(i+spin)/n, radius, h)
+              for radius,h,spin in cut for i in range(n)]
+    faces = []
+    for j, quad in enumerate(walls(n, len(cut))):
+        if len(quad) != 4 or (j-1)//n == 2:
+            faces.append(quad)
+        else:
+            a, b, c, d = quad
+            if (j-1)//n in (1,4):
+                a,b,c,d = b,c,d,a
+            faces.extend([(a,b,d), (b,c,d)])
+    k.mesh('Rose cut', points, faces, m.gem)
+    lip = [(1.16,-.66), (1.26,-.46), (1.25,-.32), (1.13,-.23),
+           (1.12,.07), (1.06,.21), (.977,.23), (.935,.15), (.94,-.52)]
+    k.mesh('Collet', [polar(tau*i/48,a,h) for a,h in lip for i in range(48)],
+           walls(48, len(lip)), m.brass, smooth=True)
+
+
 def _rose(k, m, place, x, y, z, r):
-    """Four folded leaves and a cabochon, raised from a rail or cartouche."""
+    """Four folded leaves and a cut garnet, raised from a rail or cartouche."""
     verts, faces = [], []
     for i in range(4):
         c, s = cos(i*pi/2), sin(i*pi/2)
@@ -113,7 +112,7 @@ def _rose(k, m, place, x, y, z, r):
             p, q = start+j, start+(j+1)%4
             faces.extend([(p,q,start+4), (q,p,start+5)])
     k.mesh('Fourfold fleurons', verts, faces, m.brass)
-    k.ball('Garnet heart', place(x, y, z+.16*r), (.17*r,)*3, m.gem, n=16)
+    _jewel(k, m, place, x, y, z+.19*r, .218*r)
 
 
 def _sides(path):
@@ -140,11 +139,11 @@ def _reed(k, name, place, path, d, r, mat):
     ob.data.polygons[0].use_smooth = ob.data.polygons[-1].use_smooth = False
 
 
-def _rail(k, m, place, width):
+def _rail(k, m, place, width, grain):
     hem = (_bend((0, 245), (59, 310), (67, 267), (width*.48, 304))
            + _bend((width*.48, 304), (width*.68, 326), (width*.83, 306), (width, 258))[1:])
     outline = _sides(hem+[(width, 339), (0, 339)])
-    _panel(k, 'Scalloped valance', place, outline, -16, 16, m.cut, 3)
+    _panel(k, 'Scalloped valance', place, outline, -16, 16, grain, 3)
     for depth, r, mat in [(8, 5, m.ebony), (14, 1.4, m.bronze)]:
         _reed(k, 'Fluted hem', place, [(x, y+depth) for x, y in _span(hem)], 16, r, mat)
     _rose(k, m, place, 0, 295, 17, 30)
@@ -294,8 +293,8 @@ def chair(k):
     for s in (-1, 1):
         _leg(k, m, s*287, -277, 319, 38, (20*s, -16))
         _leg(k, m, s*287, 262, 319, 38, (20*s, 54))
-        _rail(k, m, lambda x,z,d: (s*x, -8-s*(271+d), z), 287)
-        _rail(k, m, lambda x,z,d: (s*(286+d), -8+s*x, z), 271)
+        _rail(k, m, lambda x,z,d: (s*x, -8-s*(271+d), z), 287, m.cut)
+        _rail(k, m, lambda x,z,d: (s*(286+d), -8+s*x, z), 271, m.side)
     for inset, lo, hi, mat in ((14, 313, 331, m.ebony), (11, 331, 336, m.brass),
                                 (6, 336, 353, m.cut), (0, 353, 366, m.ebony)):
         _panel(k, 'Seat frame', lambda x,y,z: (x, y-16, z),
@@ -307,17 +306,17 @@ def chair(k):
     k.point('seat.front', (0, -332, 391))
 
 
-def _marquetry(m, side, corners, verts, faces, mats):
+def _marquetry(k, m, side, corners, verts, faces, mats):
     """Lancets, quatrefoils and garnet diamonds cut into the two end rails."""
     n = 96
     start = len(verts)
-    strips = (m.ebony, m.bronze, m.wood, m.brass, m.ebony, m.gem)
+    strips = (m.ebony, m.bronze, m.side, m.brass, m.ebony, m.brass, m.bronze, m.brass)
     # Join the four corners of the rail to the four quadrants of the lancet.
     for i, c in enumerate(corners):
         arc = [start+(j%n)*len(strips) for j in range(i*n//4, (i+1)*n//4+1)]
         faces.append((c, corners[(i+1)%4], arc[-1]))
         faces.extend((c, b, a) for a,b in zip(arc, arc[1:]))
-    mats.extend([m.cut]*(n+4))
+    mats.extend([m.side]*(n+4))
     for i in range(n):
         t = i*tau/n
         x, y = sin(t), -cos(t)
@@ -325,18 +324,25 @@ def _marquetry(m, side, corners, verts, faces, mats):
         lancet = 2/(a+sqrt(a*a+4*b*b))   # |X|/w + (Y/h)^2 = 1
         foil = 46*(.79+.21*cos(4*t))
         diamond = 14/(abs(x)+.55*abs(y))
-        for r in (lancet, .92*lancet, .88*lancet, foil, foil-4, diamond):
+        for r in (lancet, .92*lancet, .88*lancet, foil, foil-4, 1.16*diamond, diamond):
             verts.append((side*(694+r*x), side*r*y, 735))
+        verts.append((side*(694+x*diamond), side*y*diamond, 726))
     for j, mat in enumerate(strips):
         rim = [start+i*len(strips)+j for i in range(n)]
         if j == len(strips)-1:
             centre = len(verts)
-            verts.append((side*694, 0, 735))
+            verts.append((side*694, 0, 724))
             faces.extend((a,b,centre) for a,b in zip(rim, rim[1:]+rim[:1]))
             mats.extend([mat]*n)
         else:
             faces.extend((a,b,b+1,a+1) for a,b in zip(rim, rim[1:]+rim[:1]))
             mats.extend([mat]*n)
+
+    # Reverse-cut the pavilion below the writing plane. The flat diamond
+    # table fills the brass-lined pocket all the way to its four corners.
+    points = [(side*694+x*a, y*a, z) for z,a in ((726,.33), (730,.8), (734,.98), (735,1))
+              for x,y in ((0, -14/.55), (14, 0), (0, 14/.55), (-14, 0))]
+    k.mesh('Inlaid lozenge', points, walls(4, 4), m.inset)
 
 
 def _tabletop(k, m):
@@ -363,9 +369,9 @@ def _tabletop(k, m):
         face = 1+border*n+index
         corners = faces.pop(face)
         mats.pop(face)
-        _marquetry(m, side, corners, verts, faces, mats)
+        _marquetry(k, m, side, corners, verts, faces, mats)
     top = k.mesh('Tooled writing surface', verts, faces, m.ebony)
-    palette = [m.ebony, m.cut, m.bronze, m.brass, m.facing, m.wood, m.gem]
+    palette = [m.ebony, m.cut, m.bronze, m.brass, m.facing, m.side]
     for mat in palette[1:]:
         top.data.materials.append(mat)
     for f, mat in zip(top.data.polygons, mats):
@@ -381,7 +387,7 @@ def _arcade(k, m, s):
     half = (_bend((0, 524), (73, 459), (126, 478), (197, 431))
             + _bend((197, 431), (235, 405), (242, 345), (279, 299))[1:])
     outer = [(x, z+36) for x,z in half]
-    _panel(k, 'Pointed side arch', end, _sides(half + outer[::-1]), -17, 17, m.cut, 3)
+    _panel(k, 'Pointed side arch', end, _sides(half + outer[::-1]), -17, 17, m.side, 3)
     for side in (-1, 1):
         for rise, r, mat in ((10, 6, m.ebony), (22, 2, m.bronze)):
             _reed(k, 'Ogee fillet', end, [(x, z+rise) for x,z in _span(half)],
@@ -405,7 +411,7 @@ def _arcade(k, m, s):
 
 def _drawer(k, m, s):
     x = s*649
-    k.box('Drawer case', (x, -6, 631), (256, 618, 128), m.cut, 6)
+    k.box('Drawer case', (x, -6, 631), (256, 618, 128), m.side, 6)
     k.box('Plinth', (x, 0, 565), (267, 638, 21), m.ebony, 5)
     k.box('Lower stringing', (x, 0, 575), (264, 634, 4), m.bronze, 1)
 
@@ -422,11 +428,14 @@ def _drawer(k, m, s):
         k.wire('Panel inlay', (place(u,z,17) for u,z in _oblong(100, 32, 14)),
                1.7, m.bronze, loop=True)
     _rose(k, m, rear, 0, 0, 17, 27)
-    k.rod('Escutcheon', front(0, 12, 16), front(0, 12, 25), 22, m.brass, bevel=2)
-    k.ball('Handle socket', front(0, 12, 26), (15, 11, 15), m.bronze)
-    k.ball('Handle stone', front(0, 12, 35), (10, 6, 10), m.gem)
+    k.rod('Escutcheon', front(0, 12, 16), front(0, 12, 24), 23, m.bronze, bevel=2)
+    for radius, depth, wire in ((20.5, 24, 1.6), (16.3, 24, .9)):
+        k.wire('Chased rim', (front(radius*cos(tau*i/48), 12+radius*sin(tau*i/48), depth)
+                              for i in range(48)), wire, m.brass, loop=True)
+    k.rod('Handle socket', front(0, 12, 23), front(0, 12, 30), 14, m.bronze, bevel=1)
+    _jewel(k, m, front, 0, 12, 35, 10.8)
     ring = _bend((0, -31), (28, -27), (40, 9), (0, 13))
-    k.wire('Pendant pull', (front(u,z,29) for u,z in _sides(ring)), 4, m.brass, loop=True)
+    k.wire('Pendant pull', (front(u,z,28.5) for u,z in _sides(ring)), 5.2, m.brass, loop=True)
     for hand in (-1, 1):
         k.wire('Side bead', ((x+hand*128, u-6, z+631) for u,z in _oblong(286, 40, 22)),
                5, m.ebony, loop=True)
