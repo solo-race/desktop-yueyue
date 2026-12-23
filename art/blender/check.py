@@ -146,7 +146,7 @@ def check_catalog(trees):
             and isinstance(depth, dict) and depth.keys() == variants | {"veil"},
             "lune: 请核对四种厚度与默认 veil")
     final_steps = {"reed-shoulder": "reed:verify", "iris-fit": "iris.fit:build",
-                   "lune": "lune.study:build"}
+                   "lune": "lune.study:build", "vesper": "vesper.review:build"}
     final_steps.update({f"lune-{grade}": f"lune.study:{grade}" for grade in variants})
     for recipe, last in final_steps.items():
         require(recipes.get(recipe) and recipes[recipe][-1] == last, f"{recipe}: 最后一步应为 {last}")
