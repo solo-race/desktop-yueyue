@@ -3,8 +3,9 @@ import json
 
 import bpy
 
+from lune.recipe.form import ease
 from reed.stage import _world
-from . import check, studio
+from . import check, motion, studio
 
 
 # Centre, sensor span, azimuth, elevation; focus offset in metres towards the lens.
@@ -22,16 +23,16 @@ DETAILS = {
 }
 
 
-def reopen(path):
+def reopen(path, name=None):
     if bpy.ops.wm.open_mainfile(filepath=str(path), use_scripts=False) != {'FINISHED'}:
         raise RuntimeError(f'无法打开 {path}')
     scene = bpy.context.scene
-    assert scene.name == 'Vesper | '+path.stem and scene.camera.data.dof.use_dof
+    assert scene.name == 'Vesper | '+(name or path.stem) and scene.camera.data.dof.use_dof
     assert not any(block.library for block in bpy.data.user_map())
     return scene
 
 
-def video(scene, path):
+def video(scene, path, size):
     render = scene.render
     scene.cycles.samples = 16
     render.resolution_percentage = 75
@@ -47,8 +48,34 @@ def video(scene, path):
         raise RuntimeError(f'无法渲染 {path}')
     clip = bpy.data.movieclips.load(str(path))
     assert clip.frame_duration == scene.frame_end - scene.frame_start + 1
-    assert clip.fps == render.fps and tuple(clip.size) == (960, 1152)
+    assert clip.fps == render.fps and tuple(clip.size) == size
     return dict(file=path.name, size=list(clip.size), frames=clip.frame_duration, fps=clip.fps)
+
+
+def follow(scene, ids):
+    # Use the actual baked hand as the focal point. Leave the master
+    # camera in Sit.blend fixed so the body-relative travel can be judged.
+    scene.frame_start, scene.frame_end = motion.START+9, motion.START+motion.STEPS
+    body = check.meshes()['BaseMesh']
+    cam = scene.camera
+    for at in range(scene.frame_start, scene.frame_end+1):
+        scene.frame_set(at)
+        t = ease(19, 55, at-motion.START)
+        focus = _world(body)[ids].mean(0)*.001
+        shot = (*focus, .87, 121-82*t, -6+29*t)
+        studio.frame(scene, shot, 1280, 960, lens=125)
+        cam.keyframe_insert('location', frame=at)
+        cam.keyframe_insert('rotation_euler', frame=at)
+
+
+def sequence(sit, hands, folder, report):
+    scene = reopen(sit)
+    follow(scene, hands[0])
+    for offset, label in [(20, 'Reach'), (34, 'Carry'), (50, 'Thigh')]:
+        scene.frame_set(motion.START+offset)
+        report['stills'].append(studio.still(scene, folder, label, 24).name)
+    report['detail'] = video(scene, folder / 'Sweep.mp4', (960, 720))
+    report['video'] = video(reopen(sit), folder / 'Sit.mp4', (960, 1152))
 
 
 def build(inputs, out):
@@ -76,5 +103,5 @@ def build(inputs, out):
             stills.append(studio.still(scene, folder, label, 32).name)
     report['stills'] = stills
     assert all((folder / file).stat().st_size for file in report['stills'])
-    report['video'] = video(reopen(sit), folder / 'Sit.mp4')
+    sequence(sit, hands, folder, report)
     (out / 'vesper.json').write_text(json.dumps(report, indent=2), encoding='utf-8')

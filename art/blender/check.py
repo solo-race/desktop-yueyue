@@ -111,8 +111,8 @@ def check_presets(trees):
 
 
 def stage_files(module, tree, entry):
-    # Include Lune's _fit helper; Reed builds and verifies in separate sessions.
-    scope = entry if module == "reed" else tree
+    # Include Lune's _fit helper; Reed and the Vesper retake split build and verify.
+    scope = entry if module in ("reed", "vesper.retake") else tree
     for node in ast.walk(scope):
         if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
                 and isinstance(node.left, ast.Name) and node.left.id == "out"):
@@ -146,7 +146,8 @@ def check_catalog(trees):
             and isinstance(depth, dict) and depth.keys() == variants | {"veil"},
             "lune: 请核对四种厚度与默认 veil")
     final_steps = {"reed-shoulder": "reed:verify", "iris-fit": "iris.fit:build",
-                   "lune": "lune.study:build", "vesper": "vesper.review:build"}
+                   "lune": "lune.study:build", "vesper": "vesper.review:build",
+                   "vesper-sit": "vesper.retake:verify"}
     final_steps.update({f"lune-{grade}": f"lune.study:{grade}" for grade in variants})
     for recipe, last in final_steps.items():
         require(recipes.get(recipe) and recipes[recipe][-1] == last, f"{recipe}: 最后一步应为 {last}")
@@ -170,7 +171,8 @@ def check_catalog(trees):
                          and isinstance(n.func, ast.Name) and n.func.id == "_fit"]
                 require(calls == [ast.dump(expected)], f"{step}: 试装厚度应为 {grade}")
             spec = stages[step]
-            inputs = {ast.literal_eval(n.slice) for n in ast.walk(tree) if isinstance(n, ast.Subscript)
+            scope = entry if module == "vesper.retake" else tree
+            inputs = {ast.literal_eval(n.slice) for n in ast.walk(scope) if isinstance(n, ast.Subscript)
                       and isinstance(n.value, ast.Name) and n.value.id == "inputs"}
             require(inputs == set(spec["inputs"]) <= pins.keys() | {"inventory"},
                     f"{step}: 私有输入与清单不符，源码需要 {sorted(inputs)}")

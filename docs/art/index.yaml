@@ -88,6 +88,12 @@ recipes:
     source: art/blender/vesper/props.py
     placements: art/blender/vesper/layout.py
     private_inputs: []
+  vesper-sit:
+    purpose: 从已选人物与椅子单独烘焙顺裙落座，末姿比对已选单椅试姿
+    source: art/blender/vesper/retake.py
+    gesture: art/blender/vesper/gather.py
+    checks: art/blender/vesper/check.py
+    private_inputs: [vesper-yueyue, vesper-chair, vesper-rest]
   vesper:
     purpose: 恶魔角试装、顺裙落座、阅读与操作电脑
     source: art/blender/vesper/fitting.py

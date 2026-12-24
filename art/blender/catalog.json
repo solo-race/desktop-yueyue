@@ -42,6 +42,8 @@
     "vesper.fitting:build": {"inputs": [], "outputs": ["Yueyue.blend", "Rest.blend", "Read.blend", "Work.blend"]},
     "vesper.motion:build": {"inputs": [], "outputs": ["Sit.blend"]},
     "vesper.review:build": {"inputs": [], "outputs": ["vesper.json"]},
+    "vesper.retake:build": {"inputs": ["vesper-yueyue", "vesper-chair"], "outputs": ["Sit.blend"]},
+    "vesper.retake:verify": {"inputs": ["vesper-yueyue", "vesper-rest"], "outputs": ["sit.json"]},
     "reed:build": {"inputs": ["cove", "inventory"], "outputs": ["Crescent-Arc-Reed-Shoulder.blend", "shoulder_before.json"]},
     "reed:verify": {"inputs": ["cove", "inventory"], "outputs": ["check.json"]}
   },
@@ -59,6 +61,7 @@
     "lune-smoke": ["iris.recipe:build", "iris.fit:build", "lune.recipe:build", "lune.study:smoke"],
     "lune-ink": ["iris.recipe:build", "iris.fit:build", "lune.recipe:build", "lune.study:ink"],
     "vesper-props": ["vesper.props:build"],
+    "vesper-sit": ["vesper.retake:build", "vesper.retake:verify"],
     "vesper": ["reed:build", "reed:verify", "lune.recipe:build", "vesper.props:build", "vesper.fitting:build", "vesper.motion:build", "vesper.review:build"],
     "reed-shoulder": ["reed:build", "reed:verify"]
   }
