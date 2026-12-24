@@ -66,6 +66,15 @@ selections:
       computer: [vesper-tower, vesper-monitor, vesper-keyboard, vesper-mouse]
       books: [vesper-book, vesper-volume]
     static_fittings: [vesper-rest, vesper-read, vesper-work]
-    excludes: [Sit.blend]
+    motion:
+      recipe: vesper-sit
+      revision: 068c3c7
+      baseline: vesper-sit
+      design: 双手从臀后沿髋部向大腿捋顺裙料，手指向掌心微屈，松手落座
+      fps: 24
+      frames: [1, 90]
+      press_frames: [23, 59]
+      end_pose: vesper-rest
+      source: art/blender/vesper/retake.py
     hashes: art/blender/catalog.json
     source: art/blender/vesper/fitting.py

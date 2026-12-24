@@ -37,7 +37,7 @@ Cove 中本地追加的对象会保留来源路径（可能含 Windows 盘符）
 
 ## Vesper｜恶魔角与书房试装
 
-已选基线是 **Vesper 人物、8 件独立道具和 3 个静态试姿**，详见[选型记录](../memory/models.yaml)。私有副本按 `vesper-小写文件名.blend` 存放，例如 `local/input/vesper-yueyue.blend`。以清单中的 SHA-256 识别，不以重建目录或同名文件替换。**落座动画 Sit 不在选定范围内。**
+已选基线是 **Vesper 人物、8 件独立道具、3 个静态试姿和顺裙落座动画**，详见[选型记录](../memory/models.yaml)。私有副本按 `vesper-小写文件名.blend` 存放，例如 `local/input/vesper-yueyue.blend`。以清单中的 SHA-256 识别，不以重建目录或同名文件替换。
 
 只需道具时运行第一条，无需人物输入。第二条是完整重建，**已包含**道具；另需 `cove.blend`、`inventory.json`、`crescent.blend` 和 Blender 的 H.264 编码支持。
 
@@ -54,6 +54,8 @@ python3 art/blender/build.py vesper
 - **复核**：`preview/` 含单件、试装和细节 PNG。长焦后移控制透视，家具镜头用平移保持竖线平行，手部特写单独对焦。看 `Parting`、`Nape` 核对角根与发流，看 `Hands`、`Pages`、`Keys` 核对接触。完整配方在下述动作预览完成后才写 `vesper.json`，记录重开后的角根相交范围、裙边、手指间距、动作末帧误差及视频信息。
 
 ### 只重建顺裙落座
+
+动作基线为 `068c3c7` 的独立配方成品 `local/input/vesper-sit.blend`，不是早期试装中的同名动画。重建只生成候选，不覆盖该基线。
 
 准备已选的 `vesper-yueyue.blend`、`vesper-chair.blend` 和 `vesper-rest.blend`，使用带 H.264 编码支持的 Blender 运行：
 
