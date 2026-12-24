@@ -34,7 +34,7 @@ def reopen(path, name=None):
 
 def video(scene, path, size):
     render = scene.render
-    scene.cycles.samples = 16
+    scene.cycles.samples = 10
     render.resolution_percentage = 75
     render.use_persistent_data = True
     render.image_settings.media_type = 'VIDEO'

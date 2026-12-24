@@ -109,6 +109,14 @@ def gesture(scene, hands, rest):
     scene.frame_set(motion.START)
     skin = _world(parts['BaseMesh'])
     waist = (abs(skin[:, 0]) < 146) & (skin[:, 2] > 971) & (skin[:, 2] < 1011)
+    ends = [ob for name, ob in parts.items() if 'Ribbon end' in name]
+    faces = parts['BaseMesh'].data.loop_triangles
+    ids = np.empty(len(faces)*3, 'i')
+    faces.foreach_get('vertices', ids)
+    triangles = ids.reshape(-1, 3)
+    distal = (abs(skin[:, 0]) > 280) & (skin[:, 2] < 990)
+    wrists = triangles[distal[triangles].all(axis=1)]
+    assert len(ends) == 4 and len(wrists)
     gaps, spans, path = [], [], []
     for i in range(motion.STEPS+1):
         scene.frame_set(motion.START+i)
@@ -120,6 +128,9 @@ def gesture(scene, hands, rest):
                 surface = tree([ob])
                 assert not lap.overlap(surface) and not chair.overlap(surface), (i, name)
         p = _world(parts['BaseMesh'])
+        pads = BVHTree.FromPolygons(p, wrists, all_triangles=True)
+        assert not pads.overlap(pads), ('wrist', i)
+        assert not pads.overlap(tree(ends)), ('ribbon', i)
         gap, span = zip(*(_contact(lap, p[ids]) for ids in hands))
         gaps.append(gap)
         spans.append(span)

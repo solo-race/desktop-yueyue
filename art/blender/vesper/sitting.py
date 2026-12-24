@@ -76,6 +76,20 @@ class Seated(Gesture):
         hand = _basis(axis, thumb) @ HAND[s].T
         return (_aim(e-h, upper, 0), _aim(w-e, v-upper, radians(-28*s)), self.ribs.T @ hand)
 
+    def arm(self, p, side):
+        q = super().arm(p, side)
+        # At the deepest reach the palm rotates across the forearm.
+        # Widen the wrist blend along the hand instead of shearing the
+        # inside of the wrist along horizontal cuts through the cuff.
+        wrap = ease(.125, .205, self.phase)*ease(.425, .325, self.phase)
+        if wrap:
+            _, elbow, hand = self.arms[side]
+            v = p-[379.3*side, -57.2, 964.]
+            along = v @ HAND[side][:, :1]
+            weight = ease(-38, 38, along)-ease(980, 930, p[:, 2:3])
+            q += wrap*ease(260, 320, side*p[:, :1])*weight*(v @ (hand-elbow).T)
+        return q
+
     def skin(self, p):
         q = self.trunk(p)
         for s, leg in self.step.legs.items():
@@ -217,6 +231,10 @@ def pose(stage, activity, phase=1.):
             q = g.knot(p)
         elif ob.name in TIERS or 'Ribbon end' in ob.name:
             q = g.skirt(p, TIERS.index(ob.name) if ob.name in TIERS else 0)
+            if ob.name.startswith('pelvis_skirt'):
+                # The tails fold towards the centre before the fingers
+                # meet on either side, then fan out again behind the palms.
+                q[:, 0] *= 1-.76*ease(.105, .19, phase)*ease(.465, .345, phase)
         else:
             q = g.trunk(p)
         _put(mesh, q)
