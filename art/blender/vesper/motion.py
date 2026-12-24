@@ -1,12 +1,12 @@
-"""Bake a two-second courtesy gesture without altering the live frame-21 rig."""
+"""Bake the three-second skirt sweep without altering the live frame-21 rig."""
 import bpy
 import numpy as np
 
 from reed import opened
 from reed.stage import _world
-from . import fitting, layout, sitting, studio
+from . import fitting, sitting, studio
 
-START, STEPS = 7, 48
+START, STEPS = 7, 72
 
 
 def eyelids():
@@ -14,12 +14,30 @@ def eyelids():
     return [nodes[name].outputs[0] for name in ('Value', 'Value.001')]
 
 
-def build(inputs, out):
-    source = opened(out / 'Yueyue.blend')
+def flexion(stage):
+    # The armature is discarded after baking. Check both joints of each
+    # long finger here, in a signed section from the nail to the pad.
+    angles = []
+    for side, tag in ((1, '.l'), (-1, '.r')):
+        frame = sitting.HAND[side]*[1, 1, side]
+        for digit in ('index', 'middle', 'ring', 'pinky'):
+            slopes = []
+            for j in (1, 2, 3):
+                bone = stage.rig.pose.bones[f'{digit}{j}{tag}']
+                direction = stage.root.to_3x3() @ (bone.tail-bone.head)
+                u, _, n = np.array(direction) @ frame
+                slopes.append(np.degrees(np.arctan2(n, u)))
+            angles.extend(np.diff(slopes))
+    assert min(angles) > 2, angles
+    return min(angles)
+
+
+def bake(model, chair, target):
+    source = opened(model)
     stage = fitting.stage_for(source)
     sitting.pose(stage, 'rest', 0.)
     scene, root, copies = fitting.snapshot(source)
-    blink = []
+    blink, bends = [], []
     # Absolute keys share a clock. Keep stationary shoe hardware out of the cache.
     moving = {}
     for ob, new in copies.items():
@@ -31,6 +49,7 @@ def build(inputs, out):
     for i in range(STEPS+1):
         if i:
             sitting.pose(stage, 'rest', i/STEPS)
+        bends.append(flexion(stage))
         blink.append([o.default_value for o in eyelids()])
         # Read a whole phase before key insertion dirties the dependency graph.
         points = {ob: (_world(ob)*.001).astype('f') for ob in moving} if i else {}
@@ -50,13 +69,21 @@ def build(inputs, out):
         for socket, value in zip(eyelids(), values):
             socket.default_value = value
             socket.keyframe_insert('default_value', frame=START+i)
-    layout.place('rest')
-    fitting.set_up(scene, 'Sit', (-.08, -.108, .957, 2.39, -57, 8), 1280, 1536,
+    with bpy.data.libraries.load(str(chair), link=False) as (_, assets):
+        assets.collections = ['Vesper | Chair']
+    scene.collection.children.link(assets.collections[0])
+    fitting.set_up(scene, 'Sit', (0, -.12, .957, 2.39, 73, 8), 1280, 1536,
                    lens=125, level=True)
     scene['study'] = 'Vesper · smooth the skirt before sitting / baked at 24 fps.'
+    scene['min_flexion_deg'] = float(min(bends))
     scene.render.fps = 24
-    scene.frame_start, scene.frame_end = 1, 66
-    for at, label in [(START, 'Reach'), (18, 'Gather'), (33, 'Sweep'), (48, 'Sit'), (55, 'Rest')]:
-        scene.timeline_markers.new(label, frame=at)
+    scene.frame_start, scene.frame_end = 1, START+STEPS+11
+    for offset, label in [(0, 'Reach'), (16, 'Press'), (21, 'Gather'), (34, 'Sweep'),
+                          (50, 'Thigh'), (54, 'Release'), (STEPS, 'Rest')]:
+        scene.timeline_markers.new(label, frame=START+offset)
     scene.frame_set(1)
-    studio.save(out / 'Sit.blend', root)
+    studio.save(target, root)
+
+
+def build(inputs, out):
+    bake(out / 'Yueyue.blend', out / 'Chair.blend', out / 'Sit.blend')

@@ -90,21 +90,57 @@ def fitting(scene, mode, hands):
     return dict(hem_max_y=hem, fingers=gap)
 
 
+def _contact(lap, hand):
+    distances = np.array([lap.find_nearest(v)[3] for v in hand])
+    # Extent along the long axis of the hand, not the count of vertices
+    # (the fingertips have much denser topology than the palm).
+    close = hand[distances < 6.]
+    axis = np.linalg.eigh(np.cov(hand.T))[1][:, -1]
+    span = np.ptp(close @ axis) if len(close) else 0.
+    return distances.min(), span
+
+
 def gesture(scene, hands, rest):
     parts = meshes()
     keys = [o.data.shape_keys for o in parts.values() if o.data.shape_keys]
     chair = tree(bpy.data.collections['Vesper | Chair'].objects)
-    history = []
+    # Identify the rigid waist band while standing, before the folded
+    # thighs come up to the same height.
+    scene.frame_set(motion.START)
+    skin = _world(parts['BaseMesh'])
+    waist = (abs(skin[:, 0]) < 146) & (skin[:, 2] > 971) & (skin[:, 2] < 1011)
+    gaps, spans, path = [], [], []
     for i in range(motion.STEPS+1):
         scene.frame_set(motion.START+i)
         assert all(abs(k.eval_time-k.key_blocks[i].frame) < .001 for k in keys)
         lap = tree([parts[name] for name in TIERS])
-        assert not lap.overlap(chair) and not lap.overlap(tree([parts['BaseMesh']])), i
+        assert not lap.overlap(chair), i
+        for name, ob in parts.items():
+            if name.startswith(('BaseMesh', 'Wrist', 'Bias bishop')):
+                surface = tree([ob])
+                assert not lap.overlap(surface) and not chair.overlap(surface), (i, name)
         p = _world(parts['BaseMesh'])
-        history.append([min(lap.find_nearest(v)[3] for v in p[ids]) for ids in hands])
-    # Both hands brush the pleats during the sweep, not just at rest.
-    assert max(np.min(history[10:25], axis=0)) < 3
+        gap, span = zip(*(_contact(lap, p[ids]) for ids in hands))
+        gaps.append(gap)
+        spans.append(span)
+        assert np.ptp(p[waist]-skin[waist], axis=0).max() < .002
+        origin = p[waist].mean(0)
+        path.append([p[ids].mean(0)-origin for ids in hands])
+
+    # Measure the stroke relative to the moving waist. Passing near the
+    # side seam for one frame does not count as gathering the back panel.
+    loaded = slice(16, 53)
+    track = np.array(path, dtype=float)[loaded]
+    assert np.all(abs(track[4, :, 0]) < 105) and np.all(track[4, :, 1] > 185)
+    assert np.all(abs(track[-1, :, 0]) < 165) and np.all(track[-1, :, 1] < -295)
+    assert np.all(np.diff(track[:, :, 1], axis=0) < 0)
+    assert np.min(gaps) > 0 and np.max(gaps[loaded]) < 3
+    assert np.min(np.median(spans[loaded], axis=0)) > 95
     assert parts.keys() == rest.keys()
     delta = max(float(np.abs(_world(o)-rest[n]).max()) for n, o in parts.items())
     assert delta < .001, delta
-    return dict(poses=len(history), rest_delta=delta, finger_gap=np.round(history, 3).tolist())
+    return dict(poses=len(gaps), rest_delta=delta, finger_gap=np.round(gaps, 3).tolist(),
+                min_flexion_deg=scene['min_flexion_deg'],
+                press_frames=[motion.START+16, motion.START+52],
+                travel_y=np.round(track[0, :, 1]-track[-1, :, 1], 2).tolist(),
+                near_span=np.round(spans[loaded], 2).tolist())

@@ -195,7 +195,8 @@ def pose(stage, activity, phase=1.):
     stage.cut.show_render = False
     g = Seated(stage.soles, activity, phase)
     if g.load or hasattr(stage, 'knuckles'):
-        gather.fingers(stage, HAND, g.load)
+        # Relax the fingers more slowly than the cloth springs back.
+        gather.fingers(stage, HAND, ease(.12, .215, phase)*ease(.94, .745, phase))
     stage._look(g)
     expression(stage.scene, ease(.665, .715, phase)*ease(.78, .725, phase))
     for ob, (mesh, p) in stage.parts.items():
