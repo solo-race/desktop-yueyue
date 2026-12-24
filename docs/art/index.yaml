@@ -9,19 +9,23 @@ commands:
   help: [python3, art/blender/build.py, --help]
   build: [python3, art/blender/build.py, "<recipe>"]
   reed_sprites: [python3, art/blender/sprites.py]
+  vesper_sprites: [python3, art/blender/vesper_sprites.py, "<part>"]
 desktop_sprites:
-  source: art/blender/sprites.py
+  source: art/blender/vesper_sprites.py
+  projection: art/blender/vesper/desktop.py
   stage: art/blender/reed/stage.py
   footwork: art/blender/reed/gait.py
   upper_body: art/blender/reed/gesture.py
   dress_and_hair: art/blender/reed/drape.py
-  sitting: art/blender/reed/seated.py
+  sitting: art/blender/vesper/sitting.py
+  point: art/blender/vesper/point.py
   geometry_checks: art/blender/reed/motion_check.py
   bake: art/blender/reed/atlas.py
-  inputs: [reed-shoulder, lune-shoes]
+  inputs: [vesper-yueyue, vesper-chair, vesper-sit]
   expressions: [open, half, blink, left, right]
-  poses: 491
-  samples: {Front: 33, TurnOut: 41, Lift: 13, Stride: 105, PlantLeft: 19, PlantRight: 19, TurnIn: 41}
+  ground: [216, 562]
+  poses: {travel: 459, rest: 84, gesture: 29}
+  samples: {Front: 1, TurnOut: 41, Lift: 13, Stride: 105, PlantLeft: 19, PlantRight: 19, TurnIn: 41, Align: 13, Summon: 33, Sit: 90}
 materials:
   library: art/blender/materials/recipe/__init__.py
   presets: art/blender/materials/design/presets.json

@@ -21,7 +21,7 @@ public readonly record struct Input(TimeSpan At, Pointer Kind, Vector2 Position 
 
 public enum Activity
 {
-    Idle, Looking, Turning, Walking, SittingDown, Seated, StandingUp,
+    Idle, Looking, Turning, Walking, Aligning, Summoning, SittingDown, Seated, StandingUp, Departing,
     Held, Falling, Sliding, Landing
 }
 public enum Intent { Idle, Look, Walk, Rest }
@@ -42,6 +42,14 @@ public enum Contact { None, Left, Right, Both }
 public enum TravelClip { Front, TurnOut, Lift, Stride, PlantLeft, PlantRight, TurnIn }
 public readonly record struct Travel(TravelClip Clip, int Direction, float Phase);
 
+// Frame 是动作原帧号（Align 为 0..12，Summon 为 0..32，Sit 为 1..90）。
+// Tick 为身体动作已走的拍数；Cue/Amount 为当前道具事件及其进度，不必逐帧接收。
+public enum RestClip { None, Align, Summon, Sit }
+public enum PropCue { None, Raise, Gather, Hover, Tap, Fly, Legs, Seat, Back, Glow, Ready, Dismiss }
+public readonly record struct Rest(RestClip Clip, int Frame, int Tick, PropCue Cue, float Amount);
+// 离椅后的短暂伸展只采样身体，不携带道具或动画事件。
+public readonly record struct Unfold(RestClip Clip, int Frame);
+
 // 16 节尾巴的桌面投影。Heart 是最后一节接入心形凹口的点，不参与身体命中。
 // 直接按值保留关节，旧帧不会引用模拟下一步要写入的缓冲区。
 public readonly record struct Tail(
@@ -52,7 +60,7 @@ public readonly record struct Tail(
 
 // 眼神和头部朝向是屏幕空间偏移（各轴 -1..1）。Blink 是闭合量，Sit 是屈身量（0..1）。
 public readonly record struct Pose(Expression Expression, bool Attentive, Vector2 Eyes,
-    Vector2 Head, float Blink, Tail Tail, Travel Travel, float Sit);
+    Vector2 Head, float Blink, Tail Tail, Travel Travel, float Sit, Rest Rest, Unfold Unfold);
 
 // Progress 在 Stride 时为步态周期，限时动作时为完成度。Plan 是自主意图，手中及落地前暂停执行。
 public readonly record struct Frame(long Step, Vector2 Feet, Vector2 Velocity, int Facing,

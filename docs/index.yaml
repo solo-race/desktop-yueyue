@@ -28,6 +28,7 @@ modules:
       inputs_and_gestures: Check/InputChecks.cs
       behavior_and_stability: Check/BehaviorChecks.cs
       travel_and_support: Check/TravelChecks.cs
+      rest_and_interruptions: Check/RestChecks.cs
       demo: Check/Demo.cs
   desktop:
     project: Desktop/Desktop.csproj
@@ -45,6 +46,7 @@ modules:
       atlas: Desktop/gnome/atlas.js
       frames: Desktop/gnome/pipe.js
       renderer: Desktop/gnome/render.js
+      token_and_chair: Desktop/gnome/spell.js
       tail: Desktop/gnome/tail.js
       pipe_test: Desktop/tests/pipe.js
       renderer_test: Desktop/tests/render.js

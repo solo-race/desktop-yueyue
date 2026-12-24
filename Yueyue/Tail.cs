@@ -115,7 +115,7 @@ public sealed partial class Simulation
     {
         float breath = MathF.Sin(step % 210 * (MathF.Tau / 210));
         TickTailMood(breath);
-        var (action, phase) = Body;
+        var (action, _, phase) = Body;
         float tailSide = TickTailSide();
         // 从裙后绕过时略微提起下垂部分，心尖不从双腿之间探出来。
         float drop = 1 - .8f * (1 - tailSide * tailSide);
@@ -172,7 +172,7 @@ public sealed partial class Simulation
     private Tail CurrentTail()
     {
         Span<Vector2> p = stackalloc Vector2[17];
-        p[0] = feet - Vector2.UnitY * (Size * (.49f - .345f * Sit));
+        p[0] = feet - Vector2.UnitY * (Size * (.49f - .18f * Sit));
         // 根部立即跟随抓取和工作区改动。近地时把向下的分量转入景深，给心尖留空间。
         float limit = feet.Y - .055f * Size;
         float left = feet.X, right = feet.X;

@@ -63,6 +63,10 @@ try {
     pipe.pause();
     await pipe._flight;
     check(!frames.length, '暂停后不应投递已经过期的帧');
+    pipe.tick({x: -1280, y: -180, width: 900, height: 600});
+    const changed = await receive();
+    check(changed.feet.x < -380 && changed.feet.y <= 420 && changed.pose.rest.clip === 'None',
+        '切换工作区后不能使用旧锚点或残留道具');
     pipe.tick(area);
 } finally {
     await pipe.close();

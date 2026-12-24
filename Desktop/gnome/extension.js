@@ -10,7 +10,39 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {FramePipe} from './pipe.js';
-import {Renderer, WIDTH, HEIGHT, paintTail} from './render.js';
+import {Renderer, WIDTH, HEIGHT, paintBehind} from './render.js';
+
+function sprite() {
+    const actor = new Clutter.Actor({visible: false, reactive: false,
+        content_gravity: Clutter.ContentGravity.RESIZE_FILL});
+    actor.set_pivot_point(0, 0);
+    actor.set_content_scaling_filters(Clutter.ScalingFilter.LINEAR, Clutter.ScalingFilter.LINEAR);
+    return actor;
+}
+
+function displaySprite(actor, image, previous) {
+    if (!image) {
+        actor.hide();
+        return;
+    }
+    const {pixels, width, height} = image;
+    if (pixels !== previous?.pixels) {
+        let texture = actor.get_content();
+        if (!texture) {
+            texture = St.ImageContent.new_with_preferred_size(width, height);
+            actor.set_content(texture);
+        }
+        const context = global.stage.context.get_backend().get_cogl_context();
+        if (!texture.set_bytes(context, pixels, Cogl.PixelFormat.RGBA_8888,
+            width, height, width * 4))
+            throw new Error('月月图层纹理上传失败');
+        actor.set_size(width, height);
+    }
+    actor.set_scale(image.sx, image.sy);
+    actor.set_translation(image.x, image.y, 0);
+    actor.set_opacity(Math.round((image.opacity ?? 1) * 255));
+    actor.show();
+}
 
 const Pet = GObject.registerClass(
 class YueyuePet extends St.Widget {
@@ -22,24 +54,23 @@ class YueyuePet extends St.Widget {
         this._renderer = renderer;
         this._input = input;
         this._pressed = false;
-        this._tail = new St.DrawingArea({width: WIDTH, height: HEIGHT, reactive: false});
-        this._body = new Clutter.Actor({reactive: false,
-            content_gravity: Clutter.ContentGravity.RESIZE_FILL});
-        this._body.set_pivot_point(0, 0);
-        this._body.set_content_scaling_filters(Clutter.ScalingFilter.LINEAR, Clutter.ScalingFilter.LINEAR);
-        this.add_child(this._tail);
+        this._behind = new St.DrawingArea({width: WIDTH, height: HEIGHT, reactive: false});
+        this._chair = sprite();
+        this._body = sprite();
+        this.add_child(this._chair);
+        this.add_child(this._behind);
         this.add_child(this._body);
-        this._tail.connect('repaint', actor => {
+        this._behind.connect('repaint', actor => {
             const cr = actor.get_context();
             try {
                 if (this._image)
-                    paintTail(cr, this.frame, this._image);
+                    paintBehind(cr, this.frame, this._image);
             } finally {
                 cr.$dispose();
             }
         });
         this.connect('destroy', () => {
-            this._renderer = this._image = this._texture = null;
+            this._renderer = this._image = null;
         });
 
         // 只接收本体的事件；按下后由 Clutter 保持该指针序列，不抢键盘或全局鼠标。
@@ -83,27 +114,14 @@ class YueyuePet extends St.Widget {
 
     display(frame, area) {
         const image = this._renderer.prepare(frame);
-        if (this._image?.pixels !== image.pixels) {
-            const {pixels, width, height} = image;
-            this._image = null;
-            if (!this._texture) {
-                this._texture = St.ImageContent.new_with_preferred_size(width, height);
-                this._body.set_content(this._texture);
-            }
-            const context = global.stage.context.get_backend().get_cogl_context();
-            if (!this._texture.set_bytes(context, pixels, Cogl.PixelFormat.RGBA_8888,
-                width, height, width * 4))
-                throw new Error('月月姿态纹理上传失败');
-            this._body.set_size(width, height);
-        }
+        displaySprite(this._chair, image.chair, this._image?.chair);
+        displaySprite(this._body, image, this._image);
         this._image = image;
         this.frame = frame;
         this.set_position(image.left, image.top);
         this.set_clip(area.x - image.left, area.y - image.top, area.width, area.height);
-        this._body.set_scale(image.sx, image.sy);
-        this._body.set_translation(image.x, image.y, 0);
         this.show();
-        this._tail.queue_repaint();
+        this._behind.queue_repaint();
     }
 
     vfunc_pick(context) {
@@ -163,13 +181,19 @@ export default class YueyueExtension extends Extension {
             return;
         }
         const {x, y, width, height} = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
-        if (width < 116 || height < 240) {
+        // 左侧留出发梢，右侧留出点触弧线，并容得下贴边时向内迈的一步。
+        if (width < 264 || height < 264) {
             this._pause();
             return;
         }
+        if (this._timer) {
+            if (x === this._area.x && y === this._area.y &&
+                width === this._area.width && height === this._area.height)
+                return;
+            // 隐藏整组、丢弃旧工作区的在途帧；新锚点和裁切必须同帧切换。
+            this._pause();
+        }
         this._area = {x, y, width, height};
-        if (this._timer)
-            return;
         try {
             this._pipe ??= new FramePipe(`${this.path}/bin/Desktop.dll`,
                 frame => this._pet.display(frame, this._area), error => this._failed(error));

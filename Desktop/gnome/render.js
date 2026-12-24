@@ -1,17 +1,25 @@
 import {Atlas, CYCLE} from './atlas.js';
 import {drawTail} from './tail.js';
+import {props, drawSpell} from './spell.js';
 
 // 父节点固定在整数逻辑像素；纹理、尾根和拾取共享同一套亚像素坐标。
 export const WIDTH = 416;
-export const HEIGHT = 272;
+export const HEIGHT = 288;
 export const FOOT_X = 208;
-export const FOOT_Y = 256;
+export const FOOT_Y = 272;
+const GROUND = 562;
 const PX = 240 / 510;
 const STRIDE = 950 * Math.sin(75 * Math.PI / 180) * 576 / 2120 * PX;
 
-function sample({clips, poses}, {sit, travel: {clip, direction, phase}}) {
+function sample({clips, poses}, body, {clip, direction, phase}) {
+    // 顺裙片的帧号从 1 开始，转身衔接则从共用的正面站姿（0）开始。
+    // 按住时 activity 已经是 Held，仍以模拟保留的动作帧为准。
+    if (body.clip === 'Sit')
+        return [clips.Sit[body.frame - 1], 0];
+    if (body.clip === 'Align' || body.clip === 'Summon')
+        return [clips[body.clip][body.frame], 0];
     if (clip === 'Front')
-        return [clips.Front[Math.round(sit * (clips.Front.length - 1))], 0];
+        return [clips.Front[0], 0];
 
     const track = clips[direction][clip];
     if (clip !== 'Stride')
@@ -63,7 +71,9 @@ export class Renderer {
     }
 
     prepare(frame) {
-        const [index, correction] = sample(this.atlas, frame.pose);
+        const {rest, unfold, travel} = frame.pose;
+        const body = unfold.clip === 'None' ? rest : unfold;
+        const [index, correction] = sample(this.atlas, body, travel);
         const pose = this.atlas.poses[index];
         const face = expression(frame.pose);
         const left = Math.round(frame.feet.x) - FOOT_X;
@@ -71,10 +81,12 @@ export class Renderer {
         const fx = frame.feet.x - left;
         const fy = frame.feet.y - top;
         const land = frame.activity === 'Landing' ? Math.sin(Math.PI * frame.progress) : 0;
-        const breath = .004 * Math.sin(frame.step * 2 * Math.PI / 218);
+        // 转身时逐渐收住呼吸缩放，不让坐面和裙摆相对滑动。
+        const free = body.clip === 'None' ? 1 : body.clip === 'Align' ? 1 - body.frame / 12 : 0;
+        const breath = free * .004 * Math.sin(frame.step * 2 * Math.PI / 218);
         const sy = PX * (1 + breath - .035 * land);
         const x = u => fx + correction + (u - 216) * PX;
-        const y = v => fy + (v - 537) * sy;
+        const y = v => fy + (v - GROUND) * sy;
         const boxes = [];
         for (const [u, v, w, h] of pose.boxes) {
             const a = y(v);
@@ -86,18 +98,21 @@ export class Renderer {
                 boxes.push([l, a, r - l, b - a]);
         }
 
+        const {chair, spell} = props(this.atlas, rest, pose.tip, {x: x(0), y: y(0), scale: PX}, this._chair);
+        this._chair = chair;
         const [u, v, width, height] = pose.crop;
         const [tx, ty] = pose.tail;
-        // 坐下时相机向膝盖俯视，尾根会比模拟骨盆再低几像素。
-        // 完整跟随尾根，但给末端 11.25 像素的心尖留出离地余量。
+        // 起坐时骨盆向椅背移动，不能把这段侧向偏移再加给贴着桌边的心尖。
+        // 尾根跟随贴图，末端保留模拟的横向余量和至少 13 像素的离地余量。
         const tail = frame.pose.tail;
+        const rootShift = body.clip === 'None' ? 0 : x(tx) - fx;
         const rootY = y(ty) - tail.root.y;
         const tailY = Math.min(rootY, fy - 13 - tail.heart.y);
         return {
-            index, face, left, top, boxes,
+            index, face, left, top, boxes, chair, spell,
             x: x(u), y: y(v), width, height, sx: PX, sy,
             pixels: this.atlas.image(index, face),
-            tailX: x(tx) - tail.root.x, tailY, rootDrop: rootY - tailY,
+            tailX: x(tx) - rootShift - tail.root.x, tailY, rootShift, rootDrop: rootY - tailY,
         };
     }
 }
@@ -105,6 +120,12 @@ export class Renderer {
 export function paintTail(cr, frame, image) {
     cr.save();
     cr.translate(image.tailX, image.tailY);
-    drawTail(cr, frame, image.rootDrop);
+    drawTail(cr, frame, image.rootShift, image.rootDrop);
     cr.restore();
+}
+
+// 法术和尾巴共用不接收鼠标的绘制面，位于椅子和身体之间。
+export function paintBehind(cr, frame, image) {
+    drawSpell(cr, image.spell);
+    paintTail(cr, frame, image);
 }

@@ -42,6 +42,13 @@ public sealed partial class Simulation
     private void FollowHand(Input input)
     {
         Vector2 next = input.Position - drag.Grip;
+        float distance = Vector2.Distance(next, drag.Sample) / Size;
+        if (plan.Intent == Intent.Rest && drag.CanTap)
+        {
+            // 轻点抖动不带动椅子。真正拖走（包括沿地面）后本次抓取不能再恢复原姿。
+            if (distance < TapRadius) return;
+            Detach();
+        }
         drag.UnclampedFeet = next;
         feet = Constrain(next);
         if (!drag.Lifted && desk.Floor - feet.Y > .07f * Size)
@@ -50,8 +57,7 @@ public sealed partial class Simulation
             ReactToLift();
         }
 
-        // 位置始终跟手；只在手势识别时过滤小范围抖动。松手仍须计入末段停顿。
-        float distance = Vector2.Distance(next, drag.Sample) / Size;
+        // 拖动时位置跟手，手势识别过滤小范围抖动。松手仍须计入末段停顿。
         float threshold = drag.Travel == 0 ? TapRadius : .045f;
         if (distance < threshold && input.Kind == Pointer.Move) return;
         // 贴边仍能识别拖动，但超出边界的那段不能凭空变成甩速。

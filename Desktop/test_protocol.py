@@ -9,6 +9,7 @@ import unittest
 
 COMMAND = ["dotnet", Path(__file__).parent / "bin/Release/net10.0/Desktop.dll"]
 AREA = dict(x=0, y=0, width=1280, height=720)
+NO_REST = dict(clip="None", frame=0, tick=0, cue="None", amount=0)
 
 
 def request(us=0, *events, area=AREA):
@@ -33,6 +34,7 @@ class Protocol(unittest.TestCase):
             self.assertEqual(first["step"], 0)
             self.assertEqual(first["pose"]["travel"], dict(clip="Front", direction=0, phase=0))
             self.assertEqual(first["pose"]["sit"], 0)
+            self.assertEqual(first["pose"]["rest"], NO_REST)
             tail = first["pose"]["tail"]
             self.assertEqual(tail["root"], dict(x=640, y=602.4))
             self.assertEqual(set(tail), {"root", "heart", *(f"p{i}" for i in range(1, 16))})
@@ -66,6 +68,86 @@ class Protocol(unittest.TestCase):
                 self.assertEqual(travel["phase"], frame["progress"])
                 self.assertEqual(frame["activity"], "Turning" if clip in ("TurnOut", "TurnIn") else "Walking")
         self.assertEqual(clips, {"Front", "TurnOut", "Lift", "Stride", "PlantLeft", "PlantRight", "TurnIn"})
+
+    def test_rest_and_interruptions(self):
+        def replay(lines):
+            run = subprocess.run(COMMAND, input="\n".join(lines), capture_output=True, text=True,
+                                 check=True, timeout=10)
+            replies = run.stdout.splitlines()
+            self.assertEqual(len(replies), len(lines))
+            self.assertLess(max(len(line.encode()) for line in replies), 4096)
+            return list(map(json.loads, replies))
+
+        # 跳过不同数量的模拟拍；发送频率不能影响底层动作帧号。
+        lines = [request(us) for _ in range(220) for us in (250_000, 38_741, 103_059)]
+        journey = replay(lines)
+        states = {}
+        for i, f in enumerate(journey):
+            rest = f["pose"]["rest"]
+            if f["plan"]["intent"] != "Rest":
+                self.assertEqual(rest, NO_REST)
+                continue
+            states.setdefault(f["activity"], i)
+            self.assertTrue(f["grounded"])
+            self.assertEqual(f["pose"]["travel"]["clip"], "Front")
+            offset = rest["tick"] * 24 // 60
+            expected = {
+                "Aligning": ("Align", offset), "Summoning": ("Summon", min(32, rest["tick"] // 2)),
+                "SittingDown": ("Sit", 1 + offset),
+                "Seated": ("Sit", 90), "StandingUp": ("Sit", 90 - offset),
+                "Departing": ("Align", 12 - offset),
+            }
+            self.assertEqual((rest["clip"], rest["frame"]), expected[f["activity"]])
+            self.assertTrue(0 <= rest["amount"] <= 1)
+            if f["activity"] in ("SittingDown", "Seated"):
+                self.assertEqual((rest["cue"], rest["amount"]), ("Ready", 1))
+        self.assertEqual(list(states), ["Aligning", "Summoning", "SittingDown", "Seated", "StandingUp", "Departing"])
+
+        # 直接跨到触发拍；下游无须在某个瞬间恰好接到通知才能看到激活。
+        summon = journey[states["Summoning"]]
+        step = summon["step"] - summon["pose"]["rest"]["tick"] + 38
+        x = summon["feet"]["x"]
+        trigger = [request(250_000)] * (step // 15) + [request((step % 15 * 1_000_000 + 59) // 60)]
+        tap, held, paused, resumed, fly, detached = replay(trigger + [
+            request(250_000, event("Down", x=x)), request(), request(0, event("Cancel")),
+            request(250_000), request(0, event("Down", x=x), event("Move", x=x+30)),
+        ])[-6:]
+        self.assertEqual((tap["step"], held["activity"], paused, resumed["activity"]),
+                         (step, "Held", held, "Summoning"))
+        for f in (tap, held, paused, resumed):
+            self.assertEqual(f["pose"]["rest"], dict(clip="Summon", frame=19, tick=38, cue="Tap", amount=0))
+        self.assertEqual(fly["pose"]["rest"], dict(clip="Summon", frame=26, tick=53, cue="Fly", amount=.45))
+        self.assertEqual(detached["pose"]["rest"], NO_REST)
+        self.assertEqual(detached["pose"]["unfold"], dict(clip="Summon", frame=26))
+
+        n = states["SittingDown"] + 3
+        f = journey[n]
+        x = f["feet"]["x"]
+        resized = dict(x=-900, y=-50, width=700, height=620)
+        pause, hold, resume, shifted = replay(lines[:n + 1] + [
+            request(), request(250_000, event("Down", x=x)), request(0, event("Cancel")),
+            request(0, event("Leave"), area=resized),
+        ])[-4:]
+        self.assertEqual(pause, f)
+        self.assertEqual(hold["activity"], "Held")
+        self.assertEqual(resume["activity"], f["activity"])
+        self.assertEqual(resume["interactions"]["lastRelease"], "Cancel")
+        for sample in (hold, resume, shifted):
+            self.assertEqual(sample["pose"]["rest"], f["pose"]["rest"])
+        self.assertEqual(shifted["feet"]["x"], -308)
+        self.assertEqual(shifted["feet"]["y"], 570)
+
+        drag = replay(lines[:n + 1] + [
+            request(0, event("Down", x=x), event("Move", x=x, y=480)),
+            request(0, event("Cancel")), request(250_000), request(250_000), request(250_000),
+        ])[-5:]
+        self.assertEqual(drag[0]["activity"], "Held")
+        self.assertEqual(drag[0]["pose"]["unfold"], dict(clip="Sit", frame=f["pose"]["rest"]["frame"]))
+        self.assertEqual(drag[-1]["pose"]["unfold"], dict(clip="None", frame=0))
+        self.assertEqual(drag[1]["activity"], "Falling")
+        self.assertEqual(drag[-1]["activity"], "Idle")
+        for sample in drag:
+            self.assertEqual(sample["pose"]["rest"], NO_REST)
 
     def test_replay_and_workspace(self):
         area = dict(x=-1280, y=40, width=1280, height=680)

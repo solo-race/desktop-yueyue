@@ -1,17 +1,18 @@
 import Cairo from 'cairo';
 
 // 调用方已把画布原点移到桌面原点。尾巴在衣裙后面，所有点都是桌面坐标。
-export function drawTail(cr, {pose: {tail}}, rootDrop) {
+export function drawTail(cr, {pose: {tail}}, rootShift, rootDrop) {
     const nodes = [tail.root];
     for (let i = 1; i < 16; i++)
         nodes.push(tail[`p${i}`]);
     nodes.push(tail.heart);
-    // 把贴地时的高差分摊到关节，保持末节切线和心尖朝向，不动模拟回帧。
-    if (rootDrop > 0) {
+    // 把起坐投影和贴地时的偏差分摊到关节，保持末节切线和心尖朝向，不动模拟回帧。
+    if (rootShift || rootDrop) {
         for (let i = 0; i < 15; i++) {
             const t = 1 - i / 15;
+            const weight = t * t * (3 - 2 * t);
             const {x, y} = nodes[i];
-            nodes[i] = {x, y: y + rootDrop * t * t * (3 - 2 * t)};
+            nodes[i] = {x: x + rootShift * weight, y: y + rootDrop * weight};
         }
     }
 

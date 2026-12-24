@@ -14,7 +14,7 @@ function regular(path) {
 }
 
 function checkClips(clips) {
-    // 只在动作交界复用同一张图。校验每个索引，而不只验证各段长度。
+    // 校验每个索引，包括共用的接缝和原片两端的停留帧。
     let next = 0;
     const run = n => Array.from({length: n}, () => next++);
     const check = (actual, expected) => {
@@ -22,7 +22,7 @@ function checkClips(clips) {
             expected.some((id, i) => id !== actual[i]))
             throw new Error('动作帧序列或连接点不符');
     };
-    check(clips.Front, run(33));
+    check(clips.Front, run(1));
     const ticks = Array.from({length: 72}, (_, i) => i * 24);
     for (let i = 1; i < 12; i++)
         ticks.push(i * i, CYCLE / 2 - i * i, CYCLE - i * i);
@@ -39,6 +39,12 @@ function checkClips(clips) {
         check(track.PlantRight, [stride[ticks.indexOf(CYCLE / 2)], ...run(17), side]);
         check(track.TurnIn, [side, ...run(39), 0]);
     }
+    check(clips.Align, [0, ...run(11), next]);
+    const sit = run(73);
+    check(clips.Sit, Array.from({length: 90}, (_, i) => sit[Math.max(0, Math.min(72, i - 6))]));
+    // 触碰停两帧，再从相同的临界姿势收手。首尾都是顺裙前的站姿。
+    const reach = run(19);
+    check(clips.Summon, [sit[0], ...reach, reach[18], reach[17], ...run(10), sit[0]]);
     return next;
 }
 
@@ -52,28 +58,45 @@ function point([x, y]) {
     return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < 432 && y >= 0 && y < 576;
 }
 
+function checkChair({crop, legs, seat, back, crown}) {
+    // 三分之四视角：前排左右、后排左右。四根引线必须接上同侧的横档，
+    // 从最左的后脚出发，最后沿靠背两侧汇到更高的冠饰。
+    const ordered = p => p[2][0] < p[0][0] && p[0][0] < p[3][0] && p[3][0] < p[1][0];
+    if (!inside(crop, [0, 0, 432, 576]) || legs.length !== 4 || seat.length !== 4 || back.length !== 2 ||
+        ![...legs, ...seat, ...back, crown].every(p => p.length === 2 && point(p)) ||
+        !ordered(legs) || !ordered(seat) || !(back[0][0] < crown[0] && crown[0] < back[1][0]) ||
+        legs.some(([x, y], i) => y <= seat[i][1] ||
+            seat.some(([u]) => Math.abs(x - u) < Math.abs(x - seat[i][0]))) ||
+        back.some(([, y], i) => y <= crown[1] || y >= seat[i + 2][1]))
+        throw new Error('椅子裁幅或投影锚点不符');
+}
+
 export class Atlas {
     constructor(directory) {
         const [, bytes] = GLib.file_get_contents(regular(`${directory}/motion.json`));
-        const {clips, poses} = JSON.parse(new TextDecoder().decode(bytes));
+        const {clips, poses, chair} = JSON.parse(new TextDecoder().decode(bytes));
         if (!Array.isArray(poses) || poses.length !== checkClips(clips))
             throw new Error('动作姿态数不符');
         let offset = 0;
         for (const [i, pose] of poses.entries()) {
-            const {crop, eye, boxes, tail, shoulders, soles} = pose;
+            const {crop, eye, boxes, tail, shoulders, soles, tip} = pose;
             if (!inside(crop, [0, 0, 432, 576]) || !inside([...eye, 128, 80], crop) ||
                 tail.length !== 2 || !point(tail) || shoulders.length !== 2 || !point(shoulders) ||
+                (i >= clips.Summon[1] && (tip.length !== 2 || !point(tip))) ||
                 !boxes.length || !boxes.some(([x, y, w]) => y === 280 && x <= 216 && x + w > 216) ||
                 boxes.some(box => !inside(box, crop)) ||
-                soles.length !== (i > 0 && i < 33 ? 0 : 2) ||
+                soles.length !== (i < clips.Align[1] ? 2 : 0) ||
                 soles.some(p => p.length !== 3 || !point(p) || !Number.isFinite(p[2]) || p[2] < 0))
                 throw new Error(`动作裁幅或附着点不符：${i}`);
             pose.offset = offset;
             offset += crop[2] * crop[3] * 4 + EYES.length * PATCH;
         }
+        checkChair(chair);
+        const chairSize = chair.crop[2] * chair.crop[3] * 4;
         this._bytes = GLib.MappedFile.new(regular(`${directory}/pixels.rgba`), false).get_bytes();
-        if (this._bytes.get_size() !== offset)
+        if (this._bytes.get_size() !== offset + chairSize)
             throw new Error('动作像素文件长度不符');
+        this.chair = {...chair, pixels: GLib.Bytes.new_from_bytes(this._bytes, offset, chairSize)};
         this.clips = clips;
         this.poses = poses;
     }

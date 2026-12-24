@@ -28,7 +28,8 @@ static class Demo
                     TravelClip.Lift => "起步", TravelClip.PlantLeft => "左脚支撑收步",
                     TravelClip.PlantRight => "右脚支撑收步", _ => "走路"
                 },
-                SittingDown => "坐下", Seated => "坐着", StandingUp => "起身",
+                Aligning => "转身就位", Summoning => "召唤椅子", SittingDown => "坐下", Seated => "坐着",
+                StandingUp => "起身", Departing => "转回正面",
                 Held => "被拎住", Falling => "下落", Sliding => "滑行", Landing => "缓冲",
                 _ => throw new ArgumentOutOfRangeException()
             };
@@ -47,7 +48,7 @@ static class Demo
             {
                 if (f.Plan.Intent == Intent.Walk && f.Plan.Reason != Reason.Resume) walks++;
                 if (f.Plan.Reason == Reason.Arrived) arrivals++;
-                if (f.Plan.Intent == Intent.Rest) rests++;
+                if (f.Plan.Intent == Intent.Rest && last.Plan.Intent != Intent.Rest) rests++;
                 action += f.Plan.Reason switch
                 {
                     Reason.Curious => "·好奇", Reason.Pause => "·歇脚", Reason.Wander => "·散步",
@@ -149,6 +150,8 @@ static class Demo
         Wait(18);
         Release();
         Wait(16 * Simulation.Hz);
+        // 已经开始休息就看到她重新站稳。
+        while (t.State.Plan.Intent == Intent.Rest) Wait(1);
 
         var counts = t.State.Interactions;
         Console.WriteLine($"散步 {walks} 次，到达 {arrivals} 次，休息 {rests} 次");

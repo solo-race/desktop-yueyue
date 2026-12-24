@@ -14,9 +14,10 @@ from .validation import expression
 EYES = {'half': (.55, 0), 'blink': (1, 0), 'left': (0, -1), 'right': (0, 1)}
 
 
-def schedule():
+def schedule(front_steps=32):
     """Shared endpoints use the very same pixels, including both passing feet."""
-    poses = [('Front', 0, 0., i/32) for i in range(33)]
+    poses = [('Front', 0, 0., 0.)]
+    poses.extend(('Front', 0, 0., i/front_steps) for i in range(1, front_steps+1))
     # Units of 1/24 of a cruise tick. A 12-tick linear acceleration integrates
     # to i²/24 ticks; brake towards either passing foot on the same curve.
     cycle = 72 * 24
@@ -83,15 +84,17 @@ def _draw(scene, path, blink=0, gaze=0, crop=False):
     return _alpha(path, (128, 80) if crop else (432, 576))
 
 
-def _frame(stage, fit, params, out, index):
-    scene = stage.scene
-    g = stage.pose(*params)
-    fit.check(g)
+def projection(scene):
     m = np.asarray(scene.camera.matrix_world.inverted())
 
     def screen(p):
         return (p @ m[:2, :3].T + 1000*m[:2, 3])*[576/2120, -576/2120] + [216, 288]
+    return screen
 
+
+def capture(stage, g, out, index, *, walking):
+    scene = stage.scene
+    screen = projection(scene)
     body = _draw(scene, out / f'{index}.png')
     if np.any(body[[0, -1]]) or np.any(body[:, [0, -1]]):
         raise ValueError(f'身体超出画布：{index}')
@@ -115,17 +118,17 @@ def _frame(stage, fit, params, out, index):
     expression(scene)
     shoulders = screen(g.chest(np.array([0, 28, 1307.2])))
     tail = screen(g.trunk(np.array([[0, 28, 900.]]))[0])
-    soles = [] if g.sit else [
+    soles = [] if not walking else [
         [*screen(leg.anchor).round(5).tolist(), round(leg.lift, 4)]
         for leg in g.step.legs.values()]
     return dict(eye=[x, y], shoulders=shoulders.round(3).tolist(), tail=tail.round(3).tolist(),
                 soles=soles, boxes=_boxes(body))
 
 
-def _signature(model_hash, lune):
+def signature_for(model_hash, *inputs):
     root = Path(__file__).resolve().parents[1]
     digest = hashlib.sha256(model_hash.encode() + bpy.app.build_hash)
-    for path in [lune, *sorted(root.rglob('*.py'))]:
+    for path in [*inputs, *sorted(root.rglob('*.py'))]:
         with path.open('rb') as f:
             digest.update(hashlib.file_digest(f, 'sha256').digest())
     return digest.hexdigest()
@@ -151,7 +154,17 @@ def bake(stage, out, model_hash, lune, reuse):
     check_joins(stage)
     fit = Fit(stage)
     clips, params = schedule()
-    signature = _signature(model_hash, lune)
+    signature = signature_for(model_hash, lune)
+
+    def draw(i, args):
+        g = stage.pose(*args)
+        fit.check(g)
+        return capture(stage, g, out, i, walking=not g.sit)
+
+    export(out, signature, reuse, clips, params, draw)
+
+
+def export(out, signature, reuse, clips, params, draw, *, layers=None, **metadata):
     poses, seals = [], []
     if reuse:
         progress = reuse / 'progress.jsonl'
@@ -167,6 +180,8 @@ def bake(stage, out, model_hash, lune, reuse):
                 poses.append(pose)
                 seals.append(seal)
     out.mkdir(parents=True)
+    if layers:
+        metadata.update(layers())
     with (out / 'progress.jsonl').open('x', encoding='utf-8') as f:
         print(json.dumps(signature), file=f, flush=True)
         for i, args in enumerate(params):
@@ -175,10 +190,10 @@ def bake(stage, out, model_hash, lune, reuse):
                     shutil.copyfile(reuse / name, out / name)
             else:
                 print(f'姿态 {i+1}/{len(params)}：{args}', flush=True)
-                poses.append(_frame(stage, fit, args, out, i))
+                poses.append(draw(i, args))
             seal = _seal(out, i, poses[i])
             if i < len(seals) and seal != seals[i]:
                 raise ValueError(f'复用姿态已变更：{i}')
             print(json.dumps([poses[i], seal]), file=f, flush=True)
-    manifest = dict(clips=clips, poses=poses)
+    manifest = dict(clips=clips, poses=poses, **metadata)
     (out / 'motion.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')

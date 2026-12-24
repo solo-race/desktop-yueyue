@@ -12,6 +12,7 @@ static partial class Checks
         TravelAndSupport();
         PauseTravel();
         DisplacedTravel();
+        ChairRest();
         foreach (var reason in new[] { Reason.Resume, Reason.Relocated, Reason.PassedTarget, Reason.WorkspaceChanged })
             InterruptWalk(reason);
         Console.WriteLine("通过：双向转身、支撑脚与位移、收步、休息、窄桌面、中断续走及放弃失效目标");
@@ -66,7 +67,7 @@ static partial class Checks
             narrow.Steps(steps, f => narrow.Expect(f.Feet == start.Feet && f.Facing == start.Facing
                 && f.Activity is not (Turning or Walking), "不足一步的桌面反复转身或撞边"));
         }
-        if (!activities.IsSupersetOf([Idle, Looking, Turning, Walking, SittingDown, Seated, StandingUp])
+        if (!activities.IsSupersetOf([Idle, Looking, Turning, Walking, Aligning, Summoning, SittingDown, Seated, StandingUp, Departing])
             || firstGoals.Count < 2 || !(left && right && tired && rested && proud && drowsy))
             throw new InvalidOperationException($"seed={string.Join(',', seeds)} t={steps / Simulation.Hz}s 自主覆盖不足：" +
                 $"动作={string.Join(',', activities)} 首目标={string.Join(',', firstGoals)} 左右脚={left}/{right} " +
@@ -383,7 +384,8 @@ static partial class Checks
 
         // 正好在换向中点按住，身体停在原拍，尾尖不能一直藏在背后。
         var held = new Trial();
-        held.Until(NeedsTailTurn, 90 * Simulation.Hz, "没有需要换边的转身");
+        // 等待和 TailMotion 相同的转身；此前可能有多次完整的顺裙起坐。
+        held.Until(NeedsTailTurn, 120 * Simulation.Hz, "没有需要换边的转身");
         held.Until(f => f.Progress == .5f, 24, "转身尚未到达中点");
         held.Send(Pointer.Down, held.Hand);
         held.Steps(Simulation.Hz);

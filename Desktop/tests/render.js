@@ -2,8 +2,8 @@
 import Cairo from 'cairo';
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
-import {Renderer, WIDTH, HEIGHT, paintTail} from '../gnome/render.js';
-import {paintBody, replay} from './studio.js';
+import GLib from 'gi://GLib';
+import {Renderer, WIDTH, HEIGHT, paintTail, paintBehind, paintBody, paintPet, replay} from './studio.js';
 
 const [root, previews] = ARGV;
 const renderer = new Renderer(`${root}/sprites`);
@@ -13,6 +13,84 @@ if (previews)
 function require(ok, message) {
     if (!ok)
         throw new Error(message);
+}
+
+// 直接查打包后的像素；端点可落在抗锯齿边缘，但不能偏到另一套机位。
+function alphaNear(pixels, crop, [u, v]) {
+    let alpha = 0;
+    for (let y = Math.round(v) - crop[1] - 4; y <= Math.round(v) - crop[1] + 4; y++) {
+        for (let x = Math.round(u) - crop[0] - 4; x <= Math.round(u) - crop[0] + 4; x++) {
+            if (x >= 0 && x < crop[2] && y >= 0 && y < crop[3])
+                alpha = Math.max(alpha, pixels[(y * crop[2] + x) * 4 + 3]);
+        }
+    }
+    return alpha;
+}
+
+const {legs, seat, back, crown, crop, pixels} = renderer.atlas.chair;
+const chairPixels = pixels.get_data();
+for (const point of [...legs, ...seat, ...back, crown])
+    require(alphaNear(chairPixels, crop, point) > 224, `椅子锚点脱离模型：${point}`);
+
+const {Align, Summon, Sit} = renderer.atlas.clips;
+for (const id of Summon.slice(1, -1)) {
+    const {tip, crop} = renderer.atlas.poses[id];
+    require(alphaNear(renderer.atlas.image(id, '').get_data(), crop, tip) > 224,
+        `指尖锚点脱离身体：${id}`);
+}
+const tip = n => renderer.atlas.poses[Summon[n]].tip;
+require(tip(1)[1] - tip(14)[1] > 145 && tip(19)[0] - tip(14)[0] > 16 &&
+    Math.hypot(tip(31)[0] - tip(1)[0], tip(31)[1] - tip(1)[1]) < 3,
+'手没有抬起、伸指或回到身侧');
+
+// 先在独立特效层检查凝结、触发和绕到身后。黑尾巴不参与计数。
+function spellPixels({pose: {rest}, feet}, image, rgba, width, scale) {
+    let n = 0, x = 0, y = 0;
+    for (let i = 0; i < rgba.length; i += 4) {
+        if (rgba[i + 3] > 50 && rgba[i] > 80) {
+            const dx = image.left + (i / 4 % width + .5) / scale - feet.x;
+            require(dx >= -96 && dx <= 108, '贴边时魔法超出预留空间');
+            n++;
+            x += i / 4 % width;
+            y += Math.floor(i / 4 / width);
+        }
+    }
+    const {cue, tick} = rest;
+    if (!image.spell || tick === 14) {
+        require(n === 0, `余光或粒子未清场：${tick}`);
+        return;
+    }
+    require(n > 0, `特效断帧：${tick}`);
+    x /= n * scale;
+    y /= n * scale;
+    n /= scale ** 2;
+    if (cue === 'Hover' || tick === 38) {
+        const {contact: [u, v], x: left, y: top} = image.spell;
+        const distance = Math.hypot(x - left - u * image.sx, y - top - v * image.sy);
+        require(tick === 38
+            ? distance < 5 && n > 900 && image.index === Summon[19]
+            : distance > 6 && distance < 12 && n > 550 && n < 800, '悬浮位置或指尖触发错误');
+    } else if (tick === 63)
+        require(x < 180 && y > 250, 'Token 没有飞向后方椅脚');
+    else if (cue === 'Glow')
+        require(tick === 98 ? n > 500 : tick !== 105 || n < 25, '余光未衰减');
+    else
+        require(n > 15, `特效断帧：${tick}`);
+}
+
+// 再比较完整合成与移除魔法的同一画面，避免特效存在却被身体完全挡住。
+function visibleSpell({tick, cue}, withSpell, without, scale) {
+    let n = 0;
+    for (let i = 0; i < withSpell.length; i += 4) {
+        if (withSpell[i + 3] > 50 && (withSpell[i + 3] - without[i + 3] > 40 ||
+            Math.abs(withSpell[i] - without[i]) > 40 ||
+            Math.abs(withSpell[i + 1] - without[i + 1]) > 40 ||
+            Math.abs(withSpell[i + 2] - without[i + 2]) > 40))
+            n++;
+    }
+    const min = {Hover: 500, Tap: 800, Fly: 200, Legs: 250, Seat: 250, Back: 250};
+    require(tick === 14 ? !n : n > (min[cue] ?? 0) * scale ** 2,
+        `合成后魔法被遮挡：${cue} / ${tick} / ${n}`);
 }
 
 // 独立对照 Simulation.HitTest，以负原点工作区中的真实脚下锚点为准。
@@ -26,6 +104,8 @@ function hit(u, v) {
 
 let count = 0;
 let minAlpha = 255;
+let planted;
+
 function verify(frame, image, scale, name) {
     const width = WIDTH * scale;
     const height = HEIGHT * scale;
@@ -33,6 +113,11 @@ function verify(frame, image, scale, name) {
     surface.setDeviceScale(scale, scale);
     const cr = new Cairo.Context(surface);
     const pixels = () => Gdk.pixbuf_get_from_surface(surface, 0, 0, width, height).get_pixels();
+    const clear = () => {
+        cr.setOperator(Cairo.Operator.CLEAR);
+        cr.paint();
+        cr.setOperator(Cairo.Operator.OVER);
+    };
 
     // 尾尖在身后时可能被裙子挡住，先独立检查，再从命中测试里完全剔除尾巴。
     paintTail(cr, frame, image);
@@ -51,15 +136,44 @@ function verify(frame, image, scale, name) {
     const below = Math.ceil((frame.feet.y - image.top) * scale);
     for (let i = below * width * 4 + 3; i < tail.length; i += 4)
         require(tail[i] <= 16, `心尾穿过落脚线：${frame.step} / ${image.index}`);
-    cr.setOperator(Cairo.Operator.CLEAR);
-    cr.paint();
-    cr.setOperator(Cairo.Operator.OVER);
+    clear();
+    if (frame.activity === 'Summoning') {
+        paintBehind(cr, frame, image);
+        spellPixels(frame, image, pixels(), width, scale);
+        clear();
+    }
     paintBody(cr, image);
     const rgba = pixels();
-    if (previews && name) {
-        cr.setOperator(Cairo.Operator.DEST_OVER);
-        paintTail(cr, frame, image);
-        surface.writeToPNG(`${previews}/${name}@${scale}x.png`);
+    const checkSeat = frame.activity === 'Seated' && frame.pose.rest.tick === 0;
+    if (image.spell || checkSeat || (previews && name)) {
+        clear();
+        let without;
+        if (image.spell) {
+            paintPet(cr, frame, {...image, spell: null});
+            without = pixels();
+            clear();
+        }
+        paintPet(cr, frame, image);
+        if (image.spell)
+            visibleSpell(frame.pose.rest, pixels(), without, scale);
+        if (checkSeat) {
+            const composite = pixels();
+            const [cx, cy] = renderer.atlas.chair.crop;
+            const center = k => seat.reduce((sum, p) => sum + p[k], 0) / seat.length;
+            const u = Math.floor((image.chair.x + (center(0) - cx) * image.sx) * scale);
+            // 锚点在 360 mm 横档，椅垫承托面在 454 mm。投影俯角为 4°。
+            const cushion = center(1) - 94 * Math.cos(4 * Math.PI / 180) * 576 / 2120;
+            const v = Math.floor((image.chair.y + (cushion - cy) * image.sy) * scale);
+            require(rgba[(v * width + u) * 4 + 3] > 224, '坐姿未覆盖椅垫中心');
+            let visible = 0;
+            for (let i = 3; i < rgba.length; i += 4) {
+                if (composite[i] > 224 && rgba[i] < 16 && tail[i] < 16)
+                    visible++;
+            }
+            require(visible > 300 * scale ** 2, '椅子未显现在身体后方');
+        }
+        if (previews && name)
+            surface.writeToPNG(`${previews}/${name}@${scale}x.png`);
     }
     cr.$dispose();
     surface.finish();
@@ -94,13 +208,22 @@ function verify(frame, image, scale, name) {
                 if (rgba[at + 3] > 200 && (r < floor - 3 || rgba[at] < 110))
                     span++;
             }
-            require(span >= (image.index <= 32 ? 8 : 4), `裙摆、腿或鞋底断开：${image.index} @ ${r}`);
+            require(span >= (image.index === 0 ? 8 : 4), `裙摆、腿或鞋底断开：${image.index} @ ${r}`);
         }
         const sole = dx => rgba[((floor - 4) * width + Math.round(fx) + dx) * 4 + 3];
         if (image.index === 0)
             require(sole(-11) > 225 && sole(11) > 225, '站姿鞋底未在中线两侧');
-        if (image.index === 32)
-            require(sole(-11) < 10 && sole(34) > 225, '坐姿未收脚');
+        if (['Summon', 'Sit'].includes(frame.pose.rest.clip)) {
+            // 与旧坐地姿态不同，整段动作都保持鞋底在同一位置。
+            const span = [];
+            for (let dx = -95; dx <= 95; dx++) {
+                if (sole(dx) > 224)
+                    span.push(dx);
+            }
+            planted ??= span;
+            require(span.length >= 8 && Math.abs(span[0] - planted[0]) <= 1 &&
+                Math.abs(span.at(-1) - planted.at(-1)) <= 1, `起坐中鞋底滑动：${image.index}`);
+        }
     }
     count++;
 }
@@ -130,18 +253,17 @@ function expressions(frame) {
     const half = eye(frame, 0, .55);
     require(left.center < open.center && open.center < right.center &&
         closed.weight < open.weight / 2 && closed.weight < half.weight && half.weight < open.weight,
-    `眼神方向或眨眼不符：${JSON.stringify(frame.pose.travel)}`);
+    `眼神方向或眨眼不符：${frame.step} / ${JSON.stringify(frame.pose.travel)} / ${frame.pose.rest.frame}`);
 }
 
-// 侧身交接时，近侧手掌位于深色裙面上。按原图坐标测肤色区域的水平中心，
-// 避免把裁幅、桌面位移或远侧的手也算进去。
-function palm(index) {
+// 按原图坐标量深色裙面上的手掌，不把裁幅和桌面位移算进去。
+function palm(index, [left, right, top, bottom] = [170, 262, 295, 359], minimum = 200) {
     const {crop: [x, y, width]} = renderer.atlas.poses[index];
     const data = renderer.atlas.image(index, '').get_data();
     let n = 0;
     let sum = 0;
-    for (let v = 270; v < 334; v++) {
-        for (let u = 170; u < 262; u++) {
+    for (let v = top; v < bottom; v++) {
+        for (let u = left; u < right; u++) {
             const i = ((v - y) * width + u - x) * 4;
             if (data[i] > 145 && data[i] - data[i + 2] > 17 && data[i + 3] > 240) {
                 sum += u;
@@ -149,7 +271,7 @@ function palm(index) {
             }
         }
     }
-    require(n > 200, `侧身手掌不可见：${index}`);
+    require(n > minimum, `手掌不可见：${index}`);
     return sum / n;
 }
 
@@ -208,8 +330,9 @@ for (const [i, frame] of frames.entries()) {
 }
 
 // 以 60 Hz 走完两个方向、两种收步和坐下起身；所有帧测落脚，每张不同姿态实绘 1× 和 2×。
-const ticks = Array.from({length: 3800}, (_, i) => [[16667, 16667, 16666][i % 3]]);
-const journey = replay(root, {...area, width: 900}, ticks);
+const ticks = Array.from({length: 4500}, (_, i) => [[16667, 16667, 16666][i % 3]]);
+const route = {...area, width: 900};
+const journey = replay(root, route, ticks);
 
 // 把散步中的月月往回挪一小段，复现刚好落在两张图之间的双脚着地。
 const desk = {x: 0, y: 0, width: 720, height: 720};
@@ -238,27 +361,65 @@ for (const dx of [17, 18.9]) {
     require(between, '没有覆盖异地续步时的双脚着地边界');
 }
 
-// 不依赖上一帧的缓存：即使第一张拿到的回帧已经按住，侧脸也不能翻回正面、
-// 坐姿也不能突然站起。按住期间仍可眨眼和呼吸。
-for (const activity of ['Turning', 'Walking', 'Seated']) {
-    const f = journey.find(frame => frame.activity === activity && frame.progress > .35 &&
-        (activity !== 'Walking' || frame.pose.travel.clip === 'Stride'));
+// 先以最大间隔推进到同一拍。即使第一张拿到的回帧已经按住，也不能丢失道具或翻回正面。
+const actions = ['Aligning', 'Summoning', 'SittingDown', 'Seated', 'StandingUp', 'Departing'];
+const interrupted = ['Turning', 'Walking', ...actions].map(activity =>
+    journey.find(frame => frame.activity === activity && frame.progress > .35 &&
+        (activity !== 'Walking' || frame.pose.travel.clip === 'Stride')));
+for (const cue of ['Gather', 'Hover', 'Fly', 'Legs', 'Seat', 'Back', 'Glow', 'Dismiss'])
+    interrupted.push(journey.find(f => f.pose.rest.cue === cue && f.pose.rest.amount >= .5));
+for (const f of interrupted) {
+    const {activity} = f;
     const {x, y} = f.feet;
-    const samples = replay(root, {...area, width: 900}, [
-        ...ticks.slice(0, f.step), [0, 'Down', x, y - 115], [66_000], [0, 'Up', x, y - 115],
-    ]).slice(-3);
-    const {index} = renderer.prepare(f);
-    require(samples.every(s => renderer.prepare(s).index === index) &&
+    const prefix = [...Array(Math.floor(f.step / 15)).fill([250_000]), ...ticks.slice(0, f.step % 15)];
+    const samples = replay(root, route, [
+        ...prefix, [0, 'Down', x, y - 115], [66_000], [0, 'Up', x, y - 115],
+        [0, 'Down', x, y - 115], [80_000, 'Move', x + 60, y - 200], [0, 'Cancel', 0, 0],
+        [250_000], [250_000],
+    ]).slice(-8);
+    const {index, chair, spell} = renderer.prepare(f);
+    require(samples.slice(0, 4).every(s => {
+        const image = renderer.prepare(s);
+        return image.index === index && image.chair?.opacity === chair?.opacity &&
+            image.chair?.pixels === chair?.pixels && image.spell?.cue === spell?.cue &&
+            image.spell?.amount === spell?.amount && s.pose.rest.tick === f.pose.rest.tick;
+    }) &&
         samples[1].activity === 'Held' && samples[1].contact === 'None' &&
         samples[2].interactions.lastRelease === 'Tap', `轻点使身体跳变：${activity}`);
+    require(samples.slice(4).every(s => {
+        const image = renderer.prepare(s);
+        return !image.chair && !image.spell && s.pose.rest.clip === 'None';
+    }) && samples[5].interactions.lastRelease === 'Cancel' &&
+        renderer.prepare(samples[4]).index === (actions.includes(activity) ? index : 0) &&
+        renderer.prepare(samples[7]).index === 0, `抓走后姿态突跳或未清场：${activity}`);
 }
 
 const seen = new Set();
 const down = new Set();
 const up = new Set();
+// 原片第 41 帧近手正带着裙边前移，第 57 帧双手应已翻到腿面。
+const near = [132, 236, 340, 409];
+require(palm(Sit[56], near) - palm(Sit[40], near) > 30 &&
+    palm(Sit[56], [240, 290, 340, 409], 140) > 250, '顺裙动作未从髋侧带到腿面');
+// 站立、换脚、顺裙、坐稳必须使用同一机位基准；逐个原帧量接缝而非只核对片长。
+const restTrack = [...Align, ...Summon, ...Sit];
+let restShift = 0;
+for (const [i, id] of restTrack.slice(1).entries()) {
+    const a = renderer.atlas.poses[restTrack[i]];
+    const b = renderer.atlas.poses[id];
+    for (const joint of ['eye', 'shoulders', 'tail']) {
+        const [x, y] = a[joint];
+        const [u, v] = b[joint];
+        restShift = Math.max(restShift, Math.hypot(x - u, y - v));
+        require(restShift < 11, `起坐附着点突跳：${joint} ${restTrack[i]} → ${id}`);
+    }
+}
+const began = new Map();
+const cues = new Map();
+let mask;
 let previousStride = null;
 for (const frame of journey) {
-    const {activity, progress, pose: {travel: {clip, direction}}} = frame;
+    const {activity, progress, pose: {rest, travel: {clip, direction}}} = frame;
     const image = renderer.prepare(frame);
     if (clip === 'Front')
         last.fill(null);
@@ -276,23 +437,106 @@ for (const frame of journey) {
                 `肩部停顿或倒退：${frame.step}`);
         previousStride = clip === 'Stride' ? {shoulder, index: image.index} : null;
     }
-    if (activity === 'SittingDown' || activity === 'StandingUp') {
-        const expected = Math.round(32 * (activity === 'SittingDown' ? progress : 1 - progress));
-        require(image.index === expected, '屈膝或起身进度不符');
-        (activity === 'SittingDown' ? down : up).add(image.index);
+    if (actions.includes(activity)) {
+        if (!began.has(activity))
+            began.set(activity, frame.step);
+        const tick = frame.step - began.get(activity);
+        const offset = Math.floor(tick * 24 / 60);
+        require(tick === rest.tick && clip === 'Front' && frame.plan.intent === 'Rest',
+            `休息计时不符：${frame.step}`);
+        if (activity === 'Aligning' || activity === 'Departing') {
+            const n = activity === 'Aligning' ? offset : 12 - offset;
+            require(rest.clip === 'Align' && rest.frame === n && image.index === Align[n] &&
+                !image.chair && !image.spell, `站姿转接错误：${frame.step}`);
+        } else if (activity === 'Summoning') {
+            const n = Math.min(32, Math.floor(tick / 2));
+            if (!cues.has(rest.cue))
+                cues.set(rest.cue, tick);
+            require(rest.clip === 'Summon' && rest.frame === n && image.index === Summon[n] &&
+                !!image.chair === (tick >= 64) && !!image.spell === (tick >= 14 && tick < 106),
+            `抬手、魔法与椅子不同步：${tick}`);
+            if (image.spell)
+                require(image.spell.cue === rest.cue && image.spell.amount === rest.amount,
+                    '绘制未使用模拟事件');
+            if (tick >= 64 && tick < 98) {
+                const next = image.chair.pixels;
+                for (let i = 3; i < next.length; i += 4)
+                    require(next[i] <= chairPixels[i] && (!mask || next[i] >= mask[i]), '椅子编织中倒退或越界');
+                mask = next;
+                const visible = p => alphaNear(next, crop, p) > 224;
+                if (tick === 75)
+                    require(legs.every(visible) && !seat.some(visible), '椅腿未成形或过早出现坐面');
+                if (tick === 83)
+                    require(seat.every(visible) && !back.some(visible), '坐面未成形或过早出现靠背');
+            } else if (tick >= 98)
+                require(image.chair.pixels === pixels && image.chair.opacity === 1, '余光时椅子未完整显现');
+        } else {
+            const n = activity === 'Seated' ? 90 : activity === 'SittingDown' ? 1 + offset : 90 - offset;
+            const fade = activity === 'StandingUp' && tick >= 210 ? (tick - 210) / 15 : 0;
+            require(rest.clip === 'Sit' && rest.frame === n && image.index === Sit[n - 1] &&
+                !image.spell && image.chair?.pixels === pixels &&
+                Math.abs(image.chair.opacity - (1 - fade)) < .00001, `起坐相位不符：${frame.step}`);
+            if (activity !== 'Seated')
+                (activity === 'SittingDown' ? down : up).add(n);
+        }
+        if (image.chair) {
+            const {crop: [cx, cy]} = renderer.atlas.chair;
+            const {crop: [x, y]} = renderer.atlas.poses[image.index];
+            require(image.sy === image.sx && image.sy === image.chair.sy &&
+                Math.abs(image.chair.x - image.x - (cx - x) * image.sx) < .001 &&
+                Math.abs(image.chair.y - image.y - (cy - y) * image.sy) < .001,
+                `椅子与身体投影不一致：${frame.step}`);
+        }
+    } else {
+        require(!image.chair && !image.spell && rest.clip === 'None', `休息之外残留道具：${frame.step}`);
     }
-    if (seen.has(image.index))
+    const seated = activity === 'Seated' && rest.tick === 0;
+    const summon = activity === 'Summoning';
+    if (seen.has(image.index) && !seated && !summon)
         continue;
     seen.add(image.index);
     const phase = clip === 'Stride' ? stridePhase(direction, image.index) : progress;
-    const name = [0, 8, 16, 24, 32].includes(image.index) ? `${activity}-${image.index}` :
+    const name = summon ? [10, 22, 32, 38, 48, 61, 72, 81, 92, 98, 106].includes(rest.tick)
+        && `Summon-${rest.tick}-${rest.cue}` : image.index === 0 || seated ||
+        (rest.clip === 'Sit' && [1, 23, 28, 41, 57, 61, 79].includes(rest.frame))
+        ? `${activity}-${rest.frame}` :
         clip !== 'Front' && [0, .25, .5, .75].includes(phase) && `${clip}-${direction}-${phase}`;
     for (const scale of [1, 2])
         verify(frame, image, scale, name);
     if (clip === 'Front' || clip === 'Stride' || clip === 'Lift')
         expressions(frame);
 }
-require(down.size === 27 && up.size === 32, '没有走完坐下与起身');
+require([...cues.keys()].join() === 'Raise,Gather,Hover,Tap,Fly,Legs,Seat,Back,Glow,Ready' &&
+    [...cues.values()].join() === '0,14,28,38,44,64,76,84,98,106', '事件次序或触发拍错误');
+require([...began.keys()].join() === actions.join() && down.size === 90 && up.size === 90 &&
+    began.get('Summoning') - began.get('Aligning') === 30 &&
+    began.get('SittingDown') - began.get('Summoning') === 108 &&
+    began.get('Seated') - began.get('SittingDown') === 225 &&
+    began.get('Departing') - began.get('StandingUp') === 225 &&
+    journey[began.get('Departing') + 29].plan.reason === 'Rested', '没有走完完整的坐下与起身');
 require(locks > 1000, '没有检查完整行程的支撑点');
 require(seen.size === renderer.atlas.poses.length, `真实行程只有 ${seen.size} 个姿态`);
+
+// 从同一进程入口以不同频率取样，逆序重绘，验证缓存、上次绘制和漏掉的事件都不影响本帧。
+function composite(frame) {
+    const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, WIDTH, HEIGHT);
+    const cr = new Cairo.Context(surface);
+    paintPet(cr, frame, renderer.prepare(frame));
+    cr.$dispose();
+    const pixbuf = Gdk.pixbuf_get_from_surface(surface, 0, 0, WIDTH, HEIGHT);
+    surface.finish();
+    return GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA256, pixbuf.read_pixel_bytes());
+}
+const summon = began.get('Summoning');
+const hashes = journey.slice(summon - 1, summon - 1 + 108).map(composite);
+const skip = Array(Math.floor((summon - 1) / 15)).fill([250_000]);
+for (const pattern of [[33333, 33333, 33334], [250000, 38741, 103059]]) {
+    const tail = Array.from({length: 66}, (_, i) => [pattern[i % pattern.length]]);
+    const frames = replay(root, route, [...skip, ...tail]).filter(f => f.activity === 'Summoning');
+    require(frames.length >= 12, '未覆盖合帧召唤');
+    for (const frame of frames.reverse())
+        require(composite(frame) === hashes[frame.step - summon], `合帧或倒序重读改变召唤画面：${frame.step}`);
+}
 print(`${count} renders, ${seen.size} poses, minimum pick alpha ${minAlpha}/255, ${locks} locks, max drift ${drift.toFixed(6)} px`);
+print(`Summon: ${[...cues.keys()].join(' → ')}, ${interrupted.length} hold / release / cancel cases`);
+print(`Sit: ${down.size} down / ${up.size} up, largest eye/shoulder/tail step ${restShift.toFixed(3)} source px`);

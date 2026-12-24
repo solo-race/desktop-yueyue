@@ -70,7 +70,27 @@ python3 art/blender/build.py vesper-sit
 - 第 23–59 帧双手应持续贴近裙面，相对腰部逐帧向前移动。重开后对 73 个姿态逐一检查手腕和手指的自交、双手与前后腰带飘带的穿插，以及三层裙料与手臂、坐面的穿插。
 - 独立配方成功后写出 `sit.json`。其中 `Sit.finger_gap` 从第 7 帧起按左、右手记录每帧手部到三层裙面的最小距离（mm）。`press_frames` 是持续贴近区间，`travel_y` 为相对腰部的前移量，`near_span` 为此区间内距布面不足 6 mm 的手部顶点沿手长方向的跨度。`min_flexion_deg` 在烘焙前按四指关节屈向测量，`rest_delta` 比对末姿各网格顶点。采样检查不代替造型验收。
 
-## 导出 Reed × Lune 桌宠姿态
+## 导出 Vesper 桌宠姿态
+
+[桌面版](../ubuntu.md)仅使用已选的 `vesper-yueyue.blend`、`vesper-chair.blend` 和 `vesper-sit.blend`，无需重新烘焙落座、重建试姿或渲染原片。放入 `local/input/` 后运行：
+
+```sh
+python3 art/blender/vesper_sprites.py travel
+python3 art/blender/vesper_sprites.py rest
+python3 art/blender/vesper_sprites.py gesture
+```
+
+[导出器](../../art/blender/vesper_sprites.py)支持 `--inputs 目录`、`--blender 可执行文件` 和 `--out 新目录`。默认分别写到 `local/output/vesper-motion/` 下的同名子目录。CPU 渲染较久，若中断，在同一配方、输入和 Blender 构建下用 `--reuse 原子目录 --out 新子目录` 核验并复制完成的姿态。打包前把各组完整输出放到同一新父目录下，保持组名不变；缺少最终 `motion.json` 的组不能使用。
+
+- `travel`：从保留角冠和鞋袜的已选人物导出 459 组站姿和双向步态。沿用[原有步法](#身体和衣发共用的姿态)，不再打包坐地试姿。
+- `rest`：[接步和起坐](../../art/blender/vesper/desktop.py)共 84 组。换两次支撑脚，11 个中间姿态连接正面站姿和第 7 帧。直接读取顺裙原片第 7–79 帧的绝对形态键；独立眼神裁片所需的活头部先与原片核对，允许误差 0.001 mm。第 1–7 帧、79–90 帧分别共用首末姿态。椅子仅导出一张透明 `chair.png`，椅脚、座框、靠背和顶饰用同一机位投影。
+- `gesture`：[左手点触](../../art/blender/vesper/point.py)使用人物原骨架，驱动上臂、前臂、手腕和五指，袖口跟随骨骼。30 fps，第 0、32 帧共用顺裙首姿，19–20 帧指腹接触，18 和 21 帧姿态相同，实际另导出 29 组。`tip` 取自食指末节蒙皮求值后的指腹表面点。只导出人物和坐标；Token、粒子、银线与椅子的显现由[桌面绘制端](../../Desktop/gnome/spell.js)按[模拟事件](../desktop-protocol.md#自主休息与起坐)生成。
+
+全身图和椅子均为 432 × 576 RGBA，落脚锚点为 (216, 562)，保持步幅不变并给角尖留空。每个身体姿态另有四张 128 × 80 眼部裁片。起坐期间固定 30° 斜侧机位与 4° 俯角；身体、椅子、尾根和鼠标区域共用这一坐标系。只在本机使用透明图和导出记录，不保存对输入场景的改动。
+
+## Reed × Lune 独立试装
+
+以下是早期独立试装与坐地动作的复核方法，输出不用于当前桌面包。
 
 Reed 配方只负责头颈和发束，不能把赤脚的候选直接当成完整造型。另需已校验的 `local/input/crescent.blend`。在仓库根执行：
 

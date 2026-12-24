@@ -9,6 +9,9 @@ public sealed partial class Simulation
     // 一个完整的左右步周期相对支撑面前进的身高倍数。起停各用 12 步匀加减速。
     private const float StrideLength = .48885924f;
     private const int StrideTicks = 72, RampTicks = 12, TurnTicks = 40;
+    private const int RestFps = 24, AlignFrames = 12, SitFrames = 90;
+    private const int AlignTicks = AlignFrames * Hz / RestFps, SitTicks = SitFrames * Hz / RestFps;
+    private const int SummonTicks = 108, HandFrames = 32, DismissTicks = 15;
     private TravelClip clip;
     private int direction;
     private float walkStart, startPhase, gait;
@@ -25,10 +28,17 @@ public sealed partial class Simulation
     {
         velocity = default;
         bool tap = interactions.LastRelease == ReleaseKind.Tap;
+        // 休息只能从未移开的按住状态恢复；拖回原处或落地时再次抓住都不能恢复椅子。
+        if (plan.Intent == Intent.Rest)
+        {
+            if (drag.CanTap) (activity, age, duration, velocity) = paused;
+            else Stand(displeasure > .3f ? Reason.Upset : Reason.Released);
+            return;
+        }
+        bool stayed = activity != Landing && MathF.Abs(feet.X - pickupX) < .08f * Size && (tap || displeasure == 0);
         if (plan.TargetX is null && paused.Activity is Walking or Turning)
             Stand(Reason.WorkspaceChanged);
-        else if (plan.TargetX is null && activity != Landing && MathF.Abs(feet.X - pickupX) < .08f * Size &&
-            (tap || displeasure == 0))
+        else if (plan.TargetX is null && stayed)
             (activity, age, duration, velocity) = paused;
         else if (!tap && displeasure > .3f) Stand(Reason.Upset);
         else if (plan.TargetX is float target)
@@ -56,10 +66,27 @@ public sealed partial class Simulation
         else Stand(Reason.Released);
     }
 
-    private void OnDeskChanged(bool displaced)
+    private float RestX(float x)
     {
+        // 左侧有椅背与长发，右侧要给抬手点出的 Token 和飞行弧线留位置。
+        float min = desk.Left + MathF.Min(Size * .4f, desk.Width / 2);
+        float max = desk.Left + (desk.Width - MathF.Min(Size * .45f, desk.Width / 2));
+        return Math.Clamp(x, min, MathF.Max(min, max));
+    }
+
+    private void OnDeskChanged(bool displaced, bool sidesChanged)
+    {
+        // 落地的整组姿态随新地面定位，手里的月月仍须跟随抓点，不能把椅子留在半空。
+        if (plan.Intent == Intent.Rest)
+        {
+            float x = sidesChanged && plan.TargetX is null ? RestX(feet.X) : feet.X;
+            if (activity == Held && drag.CanTap && (displaced || x != feet.X || drag.UnclampedFeet.Y != desk.Floor))
+                Detach();
+            else if (!Interrupted) feet.X = x;
+        }
         if (plan.TargetX is not float target) return;
-        if (target >= MinX && target <= MaxX && (Interrupted || !displaced)) return;
+        if (target >= MinX && target <= MaxX && (Interrupted || !displaced) &&
+            (plan.Intent != Intent.Rest || RestX(target) == target)) return;
 
         if (Interrupted) plan = new(Intent.Idle, Reason.WorkspaceChanged);
         else Stand(Reason.WorkspaceChanged);
@@ -77,9 +104,12 @@ public sealed partial class Simulation
 
         switch (activity)
         {
+            case Aligning: Begin(Summoning, SummonTicks); break;
+            case Summoning: Begin(SittingDown, SitTicks); break;
             case SittingDown: Begin(Seated, random.Next(5 * Hz, 10 * Hz)); break;
-            case Seated: Begin(StandingUp, 32); break;
-            case StandingUp: Stand(Reason.Rested); break;
+            case Seated: Begin(StandingUp, SitTicks); break;
+            case StandingUp: Begin(Departing, AlignTicks); break;
+            case Departing: Stand(Reason.Rested); break;
             default: Decide(); break;
         }
     }
@@ -98,7 +128,16 @@ public sealed partial class Simulation
         if (fatigue >= .8f || choice < (sulking ? .55f : .08f + fatigue * .36f))
         {
             plan = new(Intent.Rest, sulking ? Reason.Upset : fatigue > .5f ? Reason.Tired : Reason.Rest);
-            Begin(SittingDown, 27);
+            // 贴边时先沿原步态向内走一步，不拖动支撑脚，也不额外抽签或缩小人物。
+            int inward = Math.Sign(RestX(feet.X) - feet.X);
+            float mark = feet.X + inward * (StrideLength / 2) * Size;
+            if (mark != feet.X && RestX(mark) == mark && CanStep(inward))
+            {
+                direction = inward;
+                plan = plan with { TargetX = mark };
+                StartTravel(TurnOut, TurnTicks);
+            }
+            else Begin(Aligning, AlignTicks);
             return;
         }
 
@@ -112,8 +151,7 @@ public sealed partial class Simulation
             float room = MathF.Min(2.6f, goLeft ? left : right);
             int steps = random.Next(3, (int)(room * 2 / StrideLength) + 1);
             direction = goLeft ? -1 : 1;
-            // 极远原点下单精度可能连起步的最小位移也表示不了，不能原地踏步。
-            if (feet.X + direction * Size * StrideLength / (2 * StrideTicks * RampTicks) == feet.X)
+            if (!CanStep(direction))
             {
                 Stand(Reason.Pause);
                 return;
@@ -129,6 +167,9 @@ public sealed partial class Simulation
         }
         else Stand(Reason.Pause);
     }
+
+    // 极远原点下单精度可能连起步的最小位移也表示不了，不能原地踏步。
+    private bool CanStep(int sign) => feet.X + sign * Size * StrideLength / (2 * StrideTicks * RampTicks) != feet.X;
 
     private void StartTravel(TravelClip next, int ticks)
     {
@@ -151,6 +192,10 @@ public sealed partial class Simulation
             case TurnOut: StartTravel(Lift, 12); break;
             case Lift: BeginStride(); break;
             case PlantLeft or PlantRight: StartTravel(TurnIn, TurnTicks); break;
+            case TurnIn when plan.Intent == Intent.Rest:
+                plan = plan with { TargetX = null };
+                Begin(Aligning, AlignTicks);
+                break;
             case TurnIn:
                 if (plan.Reason == Reason.Wander && random.Next(3) == 0) Celebrate();
                 Stand(Reason.Arrived);
@@ -201,6 +246,13 @@ public sealed partial class Simulation
         get
         {
             if (!OnFloor || activity == Held) return Contact.None;
+            if (activity is Aligning or Departing || unfold.Clip == RestClip.Align)
+            {
+                // 就位前半段抬左脚，后半段抬右脚；包括中途放回地面时的逆放。
+                int frame = unfold.Clip == RestClip.Align ? unfold.Frame : SampleRest(activity, age).Frame;
+                if (frame % (AlignFrames / 2) == 0) return Contact.Both;
+                return frame < AlignFrames / 2 ? Contact.Right : Contact.Left;
+            }
             if (activity == Turning)
             {
                 if (age == 0 || age == duration / 2) return Contact.Both;

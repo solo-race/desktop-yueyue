@@ -64,12 +64,13 @@ public sealed partial class Simulation
         workspace.Validate();
         if (desk == workspace) return;
         bool grounded = OnFloor;
+        bool sidesChanged = desk.Left != workspace.Left || desk.Width != workspace.Width;
         float oldX = feet.X;
         desk = workspace;
         if (activity == Held) feet = drag.UnclampedFeet;
         else if (grounded) feet.Y = desk.Floor;
         feet = Constrain(feet);
-        OnDeskChanged(feet.X != oldX);
+        OnDeskChanged(feet.X != oldX, sidesChanged);
         if (activity is Falling or Sliding)
         {
             StopAtEdges();

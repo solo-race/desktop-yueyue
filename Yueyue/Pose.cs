@@ -9,6 +9,7 @@ public sealed partial class Simulation
     private const int DwellTicks = 21, DrowsyTicks = 2 * Hz;
     private Vector2? stillPoint;
     private Vector2 focus, eyes, head;
+    private Unfold unfold;
     private int dwell;
     private long lookUntil, surpriseUntil, happyUntil, proudUntil, nextTap;
 
@@ -55,10 +56,29 @@ public sealed partial class Simulation
         lookUntil = Math.Min(lookUntil, step + 24); // 指针移开，目光在原地稍作停留。
     }
 
+    private void Detach()
+    {
+        // 立刻收掉椅子。身体从当前帧开始舒展，不让头和手瞬间跳到正面站姿。
+        drag.CanTap = false;
+        var rest = SampleRest(paused.Activity, paused.Age);
+        unfold = new(rest.Clip, rest.Frame);
+    }
+
     private void TickPose()
     {
+        // 点触前原路收手，点触后顺势放下。最多 18 拍收手或伸腿、12 拍转正。
+        unfold = unfold.Clip switch
+        {
+            RestClip.Summon when unfold.Frame is > 1 and < 19 => new(RestClip.Summon, unfold.Frame - 1),
+            RestClip.Summon when unfold.Frame is >= 19 and < HandFrames - 1 => new(RestClip.Summon, unfold.Frame + 1),
+            RestClip.Summon => new(RestClip.Align, AlignFrames),
+            RestClip.Sit when unfold.Frame > 11 => new(RestClip.Sit, Math.Min(79, unfold.Frame) - 4),
+            RestClip.Sit => new(RestClip.Align, AlignFrames),
+            RestClip.Align when unfold.Frame > 1 => new(RestClip.Align, unfold.Frame - 1),
+            _ => default
+        };
         displeasure = MathF.Max(0, displeasure - Dt / 12);
-        Vector2 eyeOrigin = feet - new Vector2(0, Size * (.84f - .37f * Sit));
+        Vector2 eyeOrigin = feet - new Vector2(0, Size * (.84f - .17f * Sit));
         // 同一停留点只触发一次。持握和落地中不计时。
         if (!Interrupted && stillPoint is { } p && dwell < DwellTicks && ++dwell == DwellTicks
             && Vector2.Distance(p, eyeOrigin) <= 2.4f * Size)
@@ -72,6 +92,7 @@ public sealed partial class Simulation
             ? Vector2.Clamp((focus - eyeOrigin) / Size, -Vector2.One, Vector2.One)
             : activity == Looking ? new(.8f * MathF.Sin(Progress * MathF.Tau), -.2f)
             : activity == Turning && clip == TravelClip.TurnOut ? new(direction * .55f, 0)
+            : Body.Action == Summoning ? SpellGaze(Body.Tick)
             : new(facing * (activity == Walking ? .45f : .08f), 0);
         eyes = Vector2.Lerp(eyes, gaze, .45f);
         head = Vector2.Lerp(head, gaze, .12f);
@@ -80,9 +101,63 @@ public sealed partial class Simulation
 
     // 按住但尚未拎离地面时沿用按下那一刻的身体。Held 仍有自己的计时，
     // 接住下落中的月月也不会误用上一次暂停的动作。
-    private (Activity Action, float Phase) Body => activity == Held && drag.CanTap && !drag.Lifted
-        ? (paused.Activity, Phase(paused.Activity, paused.Age, paused.Duration))
-        : (activity, Progress);
+    private (Activity Action, int Tick, float Phase) Body => activity == Held && drag.CanTap && !drag.Lifted
+        ? (paused.Activity, paused.Age, Phase(paused.Activity, paused.Age, paused.Duration))
+        : (activity, age, Progress);
+
+    // 30 fps 骨骼动作，第 19、20 帧指腹接触 Token，第 32 帧收手，等椅背织完。
+    // 事件保留到下一段开始；丢帧、暂停后无需重放触发器，也不消耗行为随机数。
+    private static Rest Summon(int tick)
+    {
+        int frame = Math.Min(HandFrames, tick / 2);
+        Rest At(PropCue cue, int start, int end) =>
+            new(RestClip.Summon, frame, tick, cue, (float)(tick - start) / (end - start));
+        return tick switch
+        {
+            < 14 => At(PropCue.Raise, 0, 14),
+            < 28 => At(PropCue.Gather, 14, 28),
+            < 38 => At(PropCue.Hover, 28, 38),
+            < 44 => At(PropCue.Tap, 38, 44),
+            < 64 => At(PropCue.Fly, 44, 64),
+            < 76 => At(PropCue.Legs, 64, 76),
+            < 84 => At(PropCue.Seat, 76, 84),
+            < 98 => At(PropCue.Back, 84, 98),
+            < 106 => At(PropCue.Glow, 98, 106),
+            _ => new(RestClip.Summon, frame, tick, PropCue.Ready, 1)
+        };
+    }
+
+    private static Vector2 SpellGaze(int tick)
+    {
+        var rest = Summon(tick);
+        return rest.Cue switch
+        {
+            PropCue.Raise or PropCue.Gather or PropCue.Hover or PropCue.Tap => new(.5f, .1f),
+            PropCue.Fly => new(.5f - rest.Amount, .1f + .6f * rest.Amount),
+            PropCue.Legs or PropCue.Seat => new(-.5f, .7f),
+            PropCue.Back => new(-.5f, .7f * (1 - rest.Amount)),
+            _ => default
+        };
+    }
+
+    // 按身体动作的整数拍采样，不把 Held 的进度或四舍五入的屈身量当作动画时钟。
+    private static Rest SampleRest(Activity action, int tick)
+    {
+        int frame = tick * RestFps / Hz;
+        return action switch
+        {
+            Aligning => new(RestClip.Align, frame, tick, PropCue.None, 0),
+            Summoning => Summon(tick),
+            SittingDown => new(RestClip.Sit, 1 + frame, tick, PropCue.Ready, 1),
+            Seated => new(RestClip.Sit, SitFrames, tick, PropCue.Ready, 1),
+            // 反放进入起始站姿的静止段以后才收椅。
+            StandingUp when tick >= SitTicks - DismissTicks => new(RestClip.Sit, SitFrames - frame, tick,
+                PropCue.Dismiss, (float)(tick - (SitTicks - DismissTicks)) / DismissTicks),
+            StandingUp => new(RestClip.Sit, SitFrames - frame, tick, PropCue.Ready, 1),
+            Departing => new(RestClip.Align, AlignFrames - frame, tick, PropCue.None, 0),
+            _ => default
+        };
+    }
 
     private float Sit => Body.Action switch
     {
@@ -95,9 +170,13 @@ public sealed partial class Simulation
     private Pose CurrentPose()
     {
         float blink = MathF.Max(0, 1 - MathF.Abs(step % 229 - 170) / 5f);
-        var (action, phase) = Body;
+        var (action, tick, phase) = Body;
+        var rest = SampleRest(action, tick);
+        // 顺裙松手时原片也有一次眨眼；和自主眨眼取较深的一次，不覆盖坐稳后的困倦。
+        if (rest.Clip == RestClip.Sit)
+            blink = MathF.Max(blink, rest.Frame switch { 57 or 61 => .55f, >= 58 and <= 60 => 1, _ => 0 });
         Travel travel = action is Walking or Turning ? new(clip, direction, phase) : default;
         return new(Mood, Attentive, eyes, head, Mood == Drowsy ? .55f + .45f * blink : blink,
-            CurrentTail(), travel, Sit);
+            CurrentTail(), travel, Sit, rest, unfold);
     }
 }
