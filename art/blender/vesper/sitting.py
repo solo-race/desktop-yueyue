@@ -10,12 +10,16 @@ from reed.gait import Leg, _aim, _pitch, _unit, _yaw
 from reed.gesture import Gesture
 from reed.stage import Stage, TIERS, _put, _world
 from reed.validation import expression
+from . import gather
 
 
 def _basis(axis, thumb):
     a = _unit(axis)
     c = _unit(np.cross(a, thumb))
     return np.column_stack((a, np.cross(c, a), c))
+
+
+HAND = {s: _basis([42*s, -48, -138], [0, -1, 0]) for s in (1, -1)}
 
 
 class Seated(Gesture):
@@ -31,6 +35,8 @@ class Seated(Gesture):
         if activity != 'rest':
             self.ribs = _pitch(radians(11 if activity == 'read' else 5))
             self.head = _pitch(radians(24 if activity == 'read' else 6))
+        self.load = gather.press(phase)
+        self.frames = {}
         for s, sole in soles.items():
             foot = np.array([98*s, -457+29*s, 0])
             self.step.legs[s] = Leg(self.step, s, sole, np.array([76.6*s, -5, 116]),
@@ -46,20 +52,8 @@ class Seated(Gesture):
             if s > 0:
                 return [162., -230, 811.2], [-.45, -1., -.35], [-1, 0, -.44]
             return [-291., -231, 799.], [0, -1., -.20], [1, 0, -.50]
-        # Reach back before pulling the folds forward. Turn palm down only
-        # when the hem is clear of the back edge of the cushion.
-        t = self.phase
-        back = ease(0, .23, t)
-        brush = ease(.23, .68, t)
-        turn = ease(.55, .84, t)
-        rest = ease(.70, 1., t)
-        side = [s*(337-102*back+85*brush), -38+171*back-350*brush, 966+126*brush]
-        wrist = self.step.shift + side
-        wrist += rest*(np.array([164*s, -238+7*s, 706.9])-wrist)
-        axis = np.array([-.27*s, -.07-.47*brush, -1.])
-        axis += turn*(np.array([-.65*s, -1., -.30])-axis)
-        thumb = [-s*turn, turn-1, 0]
-        return wrist, axis, thumb
+        wrist, axis, thumb = gather.palm(self.phase, s)
+        return wrist+self.step.shift, axis, thumb
 
     def _reach(self, s):
         h = np.array([190.5*s, 27.9, 1307.2])
@@ -70,10 +64,16 @@ class Seated(Gesture):
         # the answer back to the original rib cage for Gesture.arm().
         v = (wrist-self.chest(h)) @ self.ribs
         u = _unit(v)
-        pole = np.array([s*.98, .5, -1.])
+        back = ease(.41, .30, self.phase)
+        # The elbow starts its arc before the palm loads and relaxes
+        # after the fingers release, not on the pressure clock.
+        open_out = ease(.05, .215, self.phase)*ease(.93, .705, self.phase)
+        pole = np.array([s*(.98+.47*open_out), .5+.79*back*open_out,
+                         -1.+1.56*ease(.43, .65, self.phase)*open_out])
         a = ((e-h)@(e-h) - (w-e)@(w-e) + v@v)/(2*np.linalg.norm(v))
         upper = a*u + sqrt((e-h)@(e-h) - a*a)*_unit(pole-(pole@u)*u)
-        hand = _basis(axis, thumb) @ _basis([42*s, -48, -138], [0, -1, 0]).T
+        self.frames[s] = wrist, _basis(axis, thumb)*[1, 1, s]
+        hand = _basis(axis, thumb) @ HAND[s].T
         return (_aim(e-h, upper, 0), _aim(w-e, v-upper, radians(-28*s)), self.ribs.T @ hand)
 
     def skin(self, p):
@@ -86,7 +86,7 @@ class Seated(Gesture):
         q[:, 2] = np.maximum(q[:, 2], 466.)
         return q
 
-    def skirt(self, p):
+    def skirt(self, p, layer=0):
         x, y, z = p.T
         d = np.clip((1084-z)/699, 0, 1)
         aft = (y+22)/np.hypot(x, y+22)
@@ -121,18 +121,45 @@ class Seated(Gesture):
         # Check the advance of the back edge against the nearer calf.
         calf = ease(.54, .65, self.phase)*ease(.84, .71, self.phase)
         q[:, 1] += 61*calf*back*ease(.65, .97, t)
-        # Compress the pleats in a shallow arc beneath the passing fingers.
-        if .04 < self.phase < .61:
-            tips = np.array([[422., -103., 830.], [408., -83., 835.],
-                             [400., -61., 851.], [399., -133., 882.]])
-            cap = np.minimum.reduce([
-                u-8.7 + ((q[:, 1]-v)**2 + (q[:, 2]-w)**2)/205
-                for u, v, w in self.chest(self.arm(tips, 1))])
-            press = ease(.04, .086, self.phase)*ease(.61, .52, self.phase)
-            q[:, 0] -= press*np.sign(x)*np.logaddexp(0, (abs(q[:, 0])-cap)/3)*2.91
+        if self.load:
+            for frame in self.frames.values():
+                q = gather.smooth(q, frame, self.load, layer)
         # As the cloth crosses the rolled edge it cannot drop through the seat.
         support = 455-220*ease(320, 434, abs(q[:, 0]))-190*ease(310, 420, -q[:, 1])
         q[:, 2] = np.maximum(q[:, 2], support)
+        return q
+
+    def sleeve(self, name, p, side):
+        q = self.chest(self.arm(p, side))
+        if self.load:
+            wrist, frame = self.frames[side]
+            u, _, depth = ((q-wrist) @ frame).T
+            if name.startswith('Wrist frill'):
+                fold = 24 + .004*(u-15)**2
+                q -= (self.load*ease(10, 35, depth)*ease(-23, 48, u)*40)[:, None]*frame[:, 0]
+                q -= (self.load*3*np.logaddexp(0, (depth-fold)/3))[:, None]*frame[:, 2]
+            if name.startswith('Bias bishop'):
+                limit = 28+.004*(u+73)**2
+                q -= (self.load*5*np.logaddexp(0, (depth-limit)/5))[:, None]*frame[:, 2]
+        if self.activity == 'rest' and name.startswith('Bias bishop'):
+            # The inside of the puff rests against the first flounce.
+            top = 1045-70*ease(159, 240, abs(q[:, 0]))+self.step.shift[2]
+            press = ease(.58, .68, self.phase)*ease(.86, .81, self.phase)
+            q[:, 2] += press*4*np.logaddexp(0, (top-q[:, 2])/4)
+            support = 713-68*ease(156, 248, abs(q[:, 0]))
+            q[:, 2] += ease(.82, .91, self.phase)*5*np.logaddexp(0, (support-q[:, 2])/5)
+        if name.startswith('Wrist frill'):
+            if self.activity == 'rest':
+                q[:, 2] += np.maximum(708 - q[:, 2], 0)*.75*(1-self.load)
+            else:
+                q[:, 2] += 4*np.logaddexp(0, (738-q[:, 2])/4)
+        return q
+
+    def knot(self, p):
+        q = self.trunk(p)
+        load = ease(.15, .24, self.phase)*ease(.42, .32, self.phase)
+        q[:, 0] *= 1-.48*load*ease(14, 128, abs(p[:, 0]))
+        q[:, 1] -= load*ease(110, 200, p[:, 1])*48
         return q
 
     def locks(self, p, bent, group):
@@ -151,6 +178,11 @@ class Seated(Gesture):
         d = ease(1480, 840, z)
         q[:, 1] += d*(88-138*ease(120, 365, y))
         q[:, 1] += 91*d*ease(165, 245, y)*ease(.44, .20, self.phase)
+        # The retreating elbows cast the long locks behind the hands.
+        lift = ease(-.015, .14, self.phase)*ease(.53, .29, self.phase)
+        cast = ease(1450, 1150, z)*lift
+        q[:, 1] += cast*(75+81*ease(110, 260, abs(x)))
+        q[:, 2] += cast*ease(1190, 840, z)*84
         trail = ease(1170, 635, z)
         q[:, 0] -= self.lower*trail*290*ease(45, 222, y)
         q[:, 2] += self.lower*np.maximum(0, 1020-z)**2*.00133
@@ -162,6 +194,8 @@ def pose(stage, activity, phase=1.):
     stage.lining.hide_render = True
     stage.cut.show_render = False
     g = Seated(stage.soles, activity, phase)
+    if g.load or hasattr(stage, 'knuckles'):
+        gather.fingers(stage, HAND, g.load)
     stage._look(g)
     expression(stage.scene, ease(.665, .715, phase)*ease(.78, .725, phase))
     for ob, (mesh, p) in stage.parts.items():
@@ -177,18 +211,11 @@ def pose(stage, activity, phase=1.):
             q = g.step.legs[1 if ob.name.endswith('.L') else -1].apply(p)
             q[:, 2] += ease(535, 625, p[:, 2])*np.maximum(466 - q[:, 2], 0)
         elif ob in stage.sleeves:
-            q = g.chest(g.arm(p, stage.sleeves[ob]))
-            if activity == 'rest' and ob.name.startswith('Bias bishop'):
-                # The inside of the puff rests against the first flounce.
-                support = 713-68*ease(156, 248, abs(q[:, 0]))
-                q[:, 2] += ease(.82, .91, phase)*5*np.logaddexp(0, (support-q[:, 2])/5)
-            if ob.name.startswith("Wrist frill"):
-                if activity == 'rest':
-                    q[:, 2] += np.maximum(708 - q[:, 2], 0)*.75
-                else:
-                    q[:, 2] += 4*np.logaddexp(0, (738-q[:, 2])/4)
+            q = g.sleeve(ob.name, p, stage.sleeves[ob])
+        elif ob.name.startswith('pelvis_skirt · R02.Bow'):
+            q = g.knot(p)
         elif ob.name in TIERS or 'Ribbon end' in ob.name:
-            q = g.skirt(p)
+            q = g.skirt(p, TIERS.index(ob.name) if ob.name in TIERS else 0)
         else:
             q = g.trunk(p)
         _put(mesh, q)
