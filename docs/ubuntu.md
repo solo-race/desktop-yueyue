@@ -66,7 +66,7 @@ gjs -m Desktop/tests/render.js local/output/ubuntu-motion local/output/ubuntu-mo
 
 最后的预览目录可省略；指定时必须用新目录。测试使用未压缩目录内的绘制模块与模拟进程在负数、非整数原点回放双向行程及抓放，检查支撑点、鞋底、手动打断后的着地、换脚接缝、指尖接触、椅子逐段显形和顺裙起坐双向各 90 帧。1×、2× 渲染核对眼神、眨眼、魔法可见性、命中透明度和模拟边界；变更请求频率后，同一模拟步的召唤画面应相同。
 
-看 `TurnOut-1-0.5@2x.png` 和 `Stride--1-0.25@2x.png` 对照摆臂和鞋袜；看 `Summon-38-Tap@2x.png`、`Summon-92-Back@2x.png`、`SittingDown-41@2x.png` 和 `Seated-90@2x.png` 对照点触、编织、顺裙和落座。这些是离屏回帧，不是桌面截图。
+看 `TurnOut-1-0.5@2x.png` 和 `Stride--1-0.25@2x.png` 对照摆臂和鞋袜。对照 `Summon-0-Raise@2x.png`、`Summon-38-Tap@2x.png` 和 `Summon-92-Back@2x.png`，检查右臂随左手点触轻摆、再放松垂下。看 `SittingDown-1@2x.png`、`SittingDown-4@2x.png` 和 `SittingDown-7@2x.png` 确认椅子完整后双手才逐渐伸向裙侧；第 41 帧和 `Seated-90@2x.png` 可对照顺裙和落座。这些是离屏回帧，不是桌面截图。
 
 测试还会在左右两侧的起步和两种收步处检查近侧手掌。过脚时前后两张原图的手掌中心横移应小于 2 个图像像素（约 0.94 个桌面逻辑像素）。若旧图在此处报错，请按当前配方重新导出到新目录，不要修改图号或混用两批图片。
 

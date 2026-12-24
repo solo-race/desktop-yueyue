@@ -13,7 +13,7 @@ INPUTS = {
 }
 
 
-def render(part, out, reuse, *paths):
+def render(part, out, reuse, reuse_sit, *paths):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from build import PINS, require_background
     require_background()
@@ -22,10 +22,13 @@ def render(part, out, reuse, *paths):
 
     inputs = dict(zip(INPUTS[part], map(Path, paths), strict=True))
     sources = {key: PINS[key] for key in inputs}
-    signature = atlas.signature_for(json.dumps([part, sources], sort_keys=True))
+    sit = Path(reuse_sit) if reuse_sit else None
+    # A resumed partial export must use the same set of carried-over keys.
+    records = [sit / 'progress.jsonl', sit / 'motion.json'] if sit else []
+    signature = atlas.signature_for(json.dumps([part, sources], sort_keys=True), *records)
     layers = None
     if part == 'rest':
-        clips, params, draw, layers = desktop.rest(inputs, Path(out))
+        clips, params, draw, layers = desktop.rest(inputs, Path(out), sit)
     elif part == 'gesture':
         clips, params, draw = desktop.gesture(inputs, Path(out))
     else:
@@ -43,6 +46,7 @@ def main():
     parser.add_argument('--inputs', type=Path, default=LOCAL / 'input')
     parser.add_argument('--out', type=Path, help='local/output 下的新目录')
     parser.add_argument('--reuse', type=Path, help='同配方中断后，从原目录核验并复制完整姿态')
+    parser.add_argument('--reuse-sit', type=Path, help='仅 rest：从完整起坐目录核验复用椅子和第 7–79 帧')
     parser.add_argument('--blender', default='blender')
     args = parser.parse_args()
     inputs = {key: (args.inputs / (key+'.blend')).resolve() for key in INPUTS[args.part]}
@@ -50,12 +54,23 @@ def main():
     out = (args.out or root / 'vesper-motion' / args.part).resolve()
     if out.exists() or not out.is_relative_to(root) or out.is_relative_to(args.inputs.resolve()):
         parser.error('请使用 local/output 下、输入目录以外的新目录')
+    if args.reuse_sit and args.part != 'rest':
+        parser.error('--reuse-sit 只适用于 rest')
     reuse = args.reuse and args.reuse.resolve()
-    if reuse and (not reuse.is_relative_to(root) or out.is_relative_to(reuse)
-                  or not (reuse / 'progress.jsonl').is_file()):
-        parser.error('请从 local/output 下独立的、包含进度记录的目录复用')
+    reuse_sit = args.reuse_sit and args.reuse_sit.resolve()
+    for path in (reuse, reuse_sit):
+        if not path:
+            continue
+        if (not path.is_relative_to(root) or out.is_relative_to(path)
+                or not (path / 'progress.jsonl').is_file() or (path / 'progress.jsonl').is_symlink()):
+            parser.error('请从 local/output 下独立的、包含进度记录的目录复用')
+    if reuse_sit:
+        for name in ('motion.json', 'chair.png'):
+            path = reuse_sit / name
+            if not path.is_file() or path.is_symlink():
+                parser.error(f'复用顺裙需要常规文件：{path}')
     cmd = background_command(args.blender, __file__)
-    subprocess.run([*cmd, args.part, out, reuse or '', *inputs.values()], check=True)
+    subprocess.run([*cmd, args.part, out, reuse or '', reuse_sit or '', *inputs.values()], check=True)
     print(f'本地桌宠动作：{out}')
 
 

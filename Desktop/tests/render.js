@@ -42,6 +42,9 @@ const tip = n => renderer.atlas.poses[Summon[n]].tip;
 require(tip(1)[1] - tip(14)[1] > 145 && tip(19)[0] - tip(14)[0] > 16 &&
     Math.hypot(tip(31)[0] - tip(1)[0], tip(31)[1] - tip(1)[1]) < 3,
 '手没有抬起、伸指或回到身侧');
+for (let i = 2; i <= 31; i++)
+    require(Math.hypot(tip(i)[0] - tip(i - 1)[0], tip(i)[1] - tip(i - 1)[1]) < 32,
+        `抬手或回落中指尖突跳：${i}`);
 
 // 先在独立特效层检查凝结、触发和绕到身后。黑尾巴不参与计数。
 function spellPixels({pose: {rest}, feet}, image, rgba, width, scale) {
@@ -368,6 +371,7 @@ const interrupted = ['Turning', 'Walking', ...actions].map(activity =>
         (activity !== 'Walking' || frame.pose.travel.clip === 'Stride')));
 for (const cue of ['Gather', 'Hover', 'Fly', 'Legs', 'Seat', 'Back', 'Glow', 'Dismiss'])
     interrupted.push(journey.find(f => f.pose.rest.cue === cue && f.pose.rest.amount >= .5));
+interrupted.push(journey.find(f => f.activity === 'SittingDown' && f.pose.rest.frame === 4));
 for (const f of interrupted) {
     const {activity} = f;
     const {x, y} = f.feet;
@@ -397,6 +401,17 @@ for (const f of interrupted) {
 const seen = new Set();
 const down = new Set();
 const up = new Set();
+// 近手随远手施法轻摆再收回，不能把原片第 7 帧向外伸的右臂一直挂在身侧。
+const right = [140, 215, 300, 344];
+const counter = Summon.map(id => palm(id, right));
+require(counter[0] - counter[19] > 5 && counter.at(-1) - counter[19] > 5 &&
+    counter.every((x, i) => !i || Math.abs(x - counter[i - 1]) < 2.5), '右手未自然跟随施法');
+// 椅子完成后才从垂手站姿接到原片。左右手都要经过中间帧，不能只切换索引。
+for (const region of [right, [300, 362, 300, 344]]) {
+    const reach = Sit.slice(0, 7).map(id => palm(id, region));
+    require(reach[0] - reach.at(-1) > 5 &&
+        reach.every((x, i) => !i || Math.abs(x - reach[i - 1]) < 4.5), '双臂接入顺裙时突跳或停顿');
+}
 // 原片第 41 帧近手正带着裙边前移，第 57 帧双手应已翻到腿面。
 const near = [132, 236, 340, 409];
 require(palm(Sit[56], near) - palm(Sit[40], near) > 30 &&
@@ -492,13 +507,15 @@ for (const frame of journey) {
     }
     const seated = activity === 'Seated' && rest.tick === 0;
     const summon = activity === 'Summoning';
-    if (seen.has(image.index) && !seated && !summon)
+    // 顺裙的起点与施法首尾共用人物图，也要检查椅子完整、余光已消的那一拍。
+    const joining = activity === 'SittingDown' && rest.tick === 0;
+    if (seen.has(image.index) && !seated && !summon && !joining)
         continue;
     seen.add(image.index);
     const phase = clip === 'Stride' ? stridePhase(direction, image.index) : progress;
-    const name = summon ? [10, 22, 32, 38, 48, 61, 72, 81, 92, 98, 106].includes(rest.tick)
+    const name = summon ? [0, 10, 22, 32, 38, 48, 61, 72, 81, 92, 98, 106].includes(rest.tick)
         && `Summon-${rest.tick}-${rest.cue}` : image.index === 0 || seated ||
-        (rest.clip === 'Sit' && [1, 23, 28, 41, 57, 61, 79].includes(rest.frame))
+        (rest.clip === 'Sit' && [1, 4, 7, 23, 28, 41, 57, 61, 79].includes(rest.frame))
         ? `${activity}-${rest.frame}` :
         clip !== 'Front' && [0, .25, .5, .75].includes(phase) && `${clip}-${direction}-${phase}`;
     for (const scale of [1, 2])

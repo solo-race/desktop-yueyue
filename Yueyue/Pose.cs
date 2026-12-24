@@ -72,7 +72,9 @@ public sealed partial class Simulation
             RestClip.Summon when unfold.Frame is > 1 and < 19 => new(RestClip.Summon, unfold.Frame - 1),
             RestClip.Summon when unfold.Frame is >= 19 and < HandFrames - 1 => new(RestClip.Summon, unfold.Frame + 1),
             RestClip.Summon => new(RestClip.Align, AlignFrames),
-            RestClip.Sit when unfold.Frame > 11 => new(RestClip.Sit, Math.Min(79, unfold.Frame) - 4),
+            // 从坐稳末段直接接到 67，留两拍让第 7 帧伸向裙边的手经 4 收回到预备姿。
+            RestClip.Sit when unfold.Frame > 7 => new(RestClip.Sit, Math.Clamp(unfold.Frame - 4, 7, 67)),
+            RestClip.Sit when unfold.Frame > 4 => new(RestClip.Sit, 4),
             RestClip.Sit => new(RestClip.Align, AlignFrames),
             RestClip.Align when unfold.Frame > 1 => new(RestClip.Align, unfold.Frame - 1),
             _ => default
@@ -150,7 +152,7 @@ public sealed partial class Simulation
             Summoning => Summon(tick),
             SittingDown => new(RestClip.Sit, 1 + frame, tick, PropCue.Ready, 1),
             Seated => new(RestClip.Sit, SitFrames, tick, PropCue.Ready, 1),
-            // 反放进入起始站姿的静止段以后才收椅。
+            // 反放到站直、双臂从裙侧放下时才收椅。
             StandingUp when tick >= SitTicks - DismissTicks => new(RestClip.Sit, SitFrames - frame, tick,
                 PropCue.Dismiss, (float)(tick - (SitTicks - DismissTicks)) / DismissTicks),
             StandingUp => new(RestClip.Sit, SitFrames - frame, tick, PropCue.Ready, 1),

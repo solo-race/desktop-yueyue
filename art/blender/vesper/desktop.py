@@ -1,10 +1,13 @@
 """Transparent desktop sprites at the existing gait's physical scale."""
 from hashlib import sha256
+import json
 from math import cos, pi, radians, sin
+import shutil
 
 import bpy
 import numpy as np
 
+from build import PINS
 from lune.recipe.form import ease
 from reed import atlas, opened
 from reed.gait import Leg, _pitch
@@ -109,6 +112,10 @@ def _chair(stage, source, out):
     r.filepath = str(path)
     if bpy.ops.render.render(scene=scene.name, write_still=True) != {'FINISHED'}:
         raise RuntimeError('椅子未完成渲染')
+    return _chair_record(stage, path)
+
+
+def _chair_record(stage, path):
     alpha = atlas._alpha(path, (432, 576))
     if np.any(alpha[[0, -1]]) or np.any(alpha[:, [0, -1]]) or not np.any(alpha):
         raise ValueError('椅子为空或超出画布')
@@ -124,6 +131,26 @@ def _chair(stage, source, out):
                 seat=xy([(x, y, 360) for y in (-277, 262) for x in (-287, 287)]),
                 back=xy([(x, 359+(1261-360)*.13, 1261) for x in (-305, 305)]),
                 crown=xy([0, 359+(1409-360)*.13-24, 1409]))
+
+
+def _reuse_sit(folder, stage, inputs, clips):
+    # Only the selected absolute keys are independent of the arm recipe.
+    # Their indices stay fixed, so verify the original seals without rebasing.
+    data = json.loads((folder / 'motion.json').read_bytes())
+    if (data['sources'] != {key: PINS[key] for key in inputs}
+            or data['clips']['Sit'][6:] != clips['Sit'][6:]
+            or data['chair'] != _chair_record(stage, folder / 'chair.png')):
+        raise ValueError('顺裙基准、帧序或椅子投影不符')
+    records = (folder / 'progress.jsonl').read_bytes().splitlines()[1:]
+    if len(records) != len(data['poses']):
+        raise ValueError('顺裙导出记录不完整')
+    keys = {}
+    for i in clips['Sit'][6:79]:
+        pose, seal = json.loads(records[i])
+        if pose != data['poses'][i] or seal != atlas._seal(folder, i, pose):
+            raise ValueError(f'顺裙复用姿态校验失败：{i}')
+        keys[i] = pose, seal
+    return data['chair'], keys
 
 
 def _key(mesh, i):
@@ -175,7 +202,7 @@ def _align(stage, front, start, frame):
     return g
 
 
-def rest(inputs, out):
+def rest(inputs, out, reuse_sit=None):
     stage = prepare(inputs['vesper-yueyue'])
     stage.pose()
     sit = _scene(inputs['vesper-sit'], 'Sit')
@@ -185,11 +212,20 @@ def rest(inputs, out):
              if o.type == 'MESH' and o.name.startswith('Y / ')}
     live = {o.name: o for o in stage.scene.objects
             if o.type == 'MESH' and not o.hide_render and not o.name.startswith('Stage | ')}
-    front = {o.name: read_points(mesh.vertices).astype(float)*1000
-             for o, (mesh, _) in stage.parts.items()}
+
+    def snapshot():
+        return {o.name: read_points(mesh.vertices).astype(float)*1000
+                for o, (mesh, _) in stage.parts.items()}
+
+    front = snapshot()
     if baked.keys() != front.keys() | live.keys():
         raise ValueError('落座网格与人物不对应')
-    start = {name: _key(baked[name], 0).astype(float)*1000 for name in front}
+    hand = Point(stage)
+    hand.pose(0)
+    start = snapshot()
+    hand.pose(0, reach=7)
+    for name, q in snapshot().items():
+        np.testing.assert_allclose(q, _key(baked[name], 0)*1000, rtol=0, atol=.001, err_msg=name)
 
     def pose(i):
         # Copy the selected keys, never re-solve or re-bake the skirt sweep.
@@ -209,13 +245,39 @@ def rest(inputs, out):
         return g
 
     def layers():
+        if reuse_sit:
+            path = out / 'chair.png'
+            shutil.copyfile(reuse_sit / 'chair.png', path)
+            if sha256(path.read_bytes()).hexdigest() != chair['sha256']:
+                raise ValueError('复用椅子已变更')
+            return {'chair': chair}
         pose(0)
         return {'chair': _chair(stage, inputs['vesper-chair'], out)}
 
     def draw(index, frame):
-        g = _align(stage, front, start, frame) if index < ALIGN-1 else pose(frame-7)
+        if reuse_sit and index in keys:
+            pose_data, seal = keys[index]
+            for name in atlas._names(index):
+                shutil.copyfile(reuse_sit / name, out / name)
+            if atlas._seal(out, index, pose_data) != seal:
+                raise ValueError(f'复用顺裙图已变更：{index}')
+            return pose_data
+        if index < ALIGN-1:
+            g = _align(stage, front, start, frame)
+        elif frame < 7:
+            g = pose(0)
+            hand.pose(0, reach=frame)
+        else:
+            g = pose(frame-7)
         return atlas.capture(stage, g, out, index, walking=False)
 
+    # Keep the indices (and seals) of the selected 73 keys. Use only the
+    # six frames before Reach to move from the relaxed mark to the skirt.
+    frames = [*range(1, ALIGN), *range(7, 80)]
+    bridge = list(range(len(frames), len(frames)+6))
     clips = dict(Align=list(range(ALIGN-1)),
-                 Sit=[ALIGN-1+min(79, max(7, f))-7 for f in range(1, 91)])
-    return clips, [*range(1, ALIGN), *range(7, 80)], draw, layers
+                 Sit=bridge+[ALIGN-1+min(79, f)-7 for f in range(7, 91)])
+    if reuse_sit:
+        rest_camera(stage)
+        chair, keys = _reuse_sit(reuse_sit, stage, inputs, clips)
+    return clips, [*frames, *range(1, 7)], draw, layers

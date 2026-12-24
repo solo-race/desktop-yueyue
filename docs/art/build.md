@@ -83,8 +83,18 @@ python3 art/blender/vesper_sprites.py gesture
 [导出器](../../art/blender/vesper_sprites.py)支持 `--inputs 目录`、`--blender 可执行文件` 和 `--out 新目录`。默认分别写到 `local/output/vesper-motion/` 下的同名子目录。CPU 渲染较久，若中断，在同一配方、输入和 Blender 构建下用 `--reuse 原子目录 --out 新子目录` 核验并复制完成的姿态。打包前把各组完整输出放到同一新父目录下，保持组名不变；缺少最终 `motion.json` 的组不能使用。
 
 - `travel`：从保留角冠和鞋袜的已选人物导出 459 组站姿和双向步态。沿用[原有步法](#身体和衣发共用的姿态)，不再打包坐地试姿。
-- `rest`：[接步和起坐](../../art/blender/vesper/desktop.py)共 84 组。换两次支撑脚，11 个中间姿态连接正面站姿和第 7 帧。直接读取顺裙原片第 7–79 帧的绝对形态键；独立眼神裁片所需的活头部先与原片核对，允许误差 0.001 mm。第 1–7 帧、79–90 帧分别共用首末姿态。椅子仅导出一张透明 `chair.png`，椅脚、座框、靠背和顶饰用同一机位投影。
-- `gesture`：[左手点触](../../art/blender/vesper/point.py)使用人物原骨架，驱动上臂、前臂、手腕和五指，袖口跟随骨骼。30 fps，第 0、32 帧共用顺裙首姿，19–20 帧指腹接触，18 和 21 帧姿态相同，实际另导出 29 组。`tip` 取自食指末节蒙皮求值后的指腹表面点。只导出人物和坐标；Token、粒子、银线与椅子的显现由[桌面绘制端](../../Desktop/gnome/spell.js)按[模拟事件](../desktop-protocol.md#自主休息与起坐)生成。
+- `rest`：[接步和起坐](../../art/blender/vesper/desktop.py)共 90 组。11 个换脚姿态连接正面和斜侧垂手站姿。起坐第 1–6 帧从垂手过渡到伸手顺裙，第 7–79 帧直接读取原片的 73 个绝对形态键，第 79–90 帧共用末姿。独立眼神裁片所需的活头部先与原片核对，允许误差 0.001 mm。椅子仅导出一张透明 `chair.png`，椅脚、座框、靠背和顶饰用同一机位投影。
+- `gesture`：[双臂动作](../../art/blender/vesper/point.py)使用人物原骨架，左手抬起点触，右臂稍后随动，袖口跟随骨骼。30 fps，第 0、32 帧共用斜侧垂手站姿，19–20 帧指腹接触，18 和 21 帧姿态相同，实际另导出 29 组。`tip` 取自食指末节蒙皮求值后的指腹表面点。只导出人物和坐标；Token、粒子、银线与椅子的显现由[桌面绘制端](../../Desktop/gnome/spell.js)按[模拟事件](../desktop-protocol.md#自主休息与起坐)生成。
+
+若只改预备和施法双臂，且基准、机位、材质和顺裙未变，可从完整的 Vesper 导出复用 `travel`，并用 `rest --reuse-sit` 核对来源、帧序、椅子投影和图像校验记录。这样只渲染 11 个换脚姿态、6 个衔接姿态和 29 个手势姿态。下面假设原组在 `local/output/vesper-motion`，目标父目录尚不存在：
+
+```sh
+mkdir local/output/vesper-arms && cp -R local/output/vesper-motion/travel local/output/vesper-arms/
+python3 art/blender/vesper_sprites.py rest --reuse-sit local/output/vesper-motion/rest --out local/output/vesper-arms/rest
+python3 art/blender/vesper_sprites.py gesture --out local/output/vesper-arms/gesture
+```
+
+打包时指定 `--sprites local/output/vesper-arms`。若中途续算 `rest`，除 `--reuse` 外还要保留同一个 `--reuse-sit` 来源。
 
 全身图和椅子均为 432 × 576 RGBA，落脚锚点为 (216, 562)，保持步幅不变并给角尖留空。每个身体姿态另有四张 128 × 80 眼部裁片。起坐期间固定 30° 斜侧机位与 4° 俯角；身体、椅子、尾根和鼠标区域共用这一坐标系。只在本机使用透明图和导出记录，不保存对输入场景的改动。
 

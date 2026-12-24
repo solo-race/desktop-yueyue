@@ -14,7 +14,7 @@ function regular(path) {
 }
 
 function checkClips(clips) {
-    // 校验每个索引，包括共用的接缝和原片两端的停留帧。
+    // 校验每个索引，包括共用的接缝和原片末尾的停留帧。
     let next = 0;
     const run = n => Array.from({length: n}, () => next++);
     const check = (actual, expected) => {
@@ -39,12 +39,15 @@ function checkClips(clips) {
         check(track.PlantRight, [stride[ticks.indexOf(CYCLE / 2)], ...run(17), side]);
         check(track.TurnIn, [side, ...run(39), 0]);
     }
-    check(clips.Align, [0, ...run(11), next]);
-    const sit = run(73);
-    check(clips.Sit, Array.from({length: 90}, (_, i) => sit[Math.max(0, Math.min(72, i - 6))]));
-    // 触碰停两帧，再从相同的临界姿势收手。首尾都是顺裙前的站姿。
+    // 原片第 7–79 帧沿用原索引；前六帧从放松的站姿逐渐伸向裙侧。
+    const align = run(11);
+    const sweep = run(73);
+    const lead = run(6);
+    check(clips.Align, [0, ...align, lead[0]]);
+    check(clips.Sit, [...lead, ...sweep, ...Array(11).fill(sweep.at(-1))]);
+    // 触碰停两帧，再从相同的临界姿势收手。抬手前和等椅子时共用放松站姿。
     const reach = run(19);
-    check(clips.Summon, [sit[0], ...reach, reach[18], reach[17], ...run(10), sit[0]]);
+    check(clips.Summon, [lead[0], ...reach, reach[18], reach[17], ...run(10), lead[0]]);
     return next;
 }
 

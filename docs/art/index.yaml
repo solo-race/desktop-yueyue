@@ -24,7 +24,7 @@ desktop_sprites:
   inputs: [vesper-yueyue, vesper-chair, vesper-sit]
   expressions: [open, half, blink, left, right]
   ground: [216, 562]
-  poses: {travel: 459, rest: 84, gesture: 29}
+  poses: {travel: 459, rest: 90, gesture: 29}
   samples: {Front: 1, TurnOut: 41, Lift: 13, Stride: 105, PlantLeft: 19, PlantRight: 19, TurnIn: 41, Align: 13, Summon: 33, Sit: 90}
 materials:
   library: art/blender/materials/recipe/__init__.py

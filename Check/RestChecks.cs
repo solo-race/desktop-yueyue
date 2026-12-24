@@ -77,6 +77,8 @@ static partial class Checks
             InterruptRest(action);
         foreach (int tick in new[] { 0, 13, 21, 36, 38, 43, 55, 68, 80, 92, 102, 107 })
             InterruptRest(Summoning, tick);
+        foreach (int tick in new[] { 0, 8, 14, 15, 25 })
+            InterruptRest(SittingDown, tick);
         InterruptRest(StandingUp, 218);
         RestAtEdges();
         Console.WriteLine("通过：自主休息、指尖点触与编织事件、24 fps 顺裙起坐、暂停与合帧、按住与中断清场");
@@ -191,10 +193,12 @@ static partial class Checks
             bool continuous = current.Clip == next.Clip
                 ? next == default || (current.Clip == RestClip.Summon && current.Frame >= 19
                     ? next.Frame == current.Frame + 1 : next.Frame < current.Frame)
-                : next == new Unfold(RestClip.Align, 12) && (current.Clip == RestClip.Sit && current.Frame <= 11 ||
+                : next == new Unfold(RestClip.Align, 12) && (current.Clip == RestClip.Sit && current.Frame <= 4 ||
                     current.Clip == RestClip.Summon && current.Frame is <= 1 or >= 31) ||
                     current == new Unfold(RestClip.Align, 1) && next == default;
             t.Expect(Clear(t.State) && continuous, "中断后身体倒退或跳过转身");
+            if (current.Clip == RestClip.Sit && current.Frame > 4)
+                t.Expect(next.Frame >= (current.Frame > 7 ? 7 : 4), "中断后跳过了顺裙与垂手之间的衔接");
             current = next;
         }
         t.Expect(current == default, "拖放后未回到站立");

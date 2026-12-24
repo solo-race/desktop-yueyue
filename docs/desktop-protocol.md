@@ -51,12 +51,12 @@ printf '%s\n' '{"elapsedUs":16667,"area":{"x":0,"y":0,"width":1280,"height":720}
 | --- | ---: | --- | --- |
 | Aligning | 30 | Align | n，从正面站姿 0 换脚到椅前 |
 | Summoning | 108 | Summon | min(32, floor(tick / 2))，30 fps 抬手、点触、收手后等待 |
-| SittingDown | 225 | Sit | 1 + n，原片 1–90 |
+| SittingDown | 225 | Sit | 1 + n，第 1–6 帧衔接双臂，第 7–90 帧沿用原片 |
 | Seated | 300–599 | Sit | 90，坐稳才恢复体力 |
 | StandingUp | 225 | Sit | 90 − n，逆序起身 |
 | Departing | 30 | Align | 12 − n，回到正面后结束休息 |
 
-两个 `Align` 端点分别复用站姿和原片首姿，换脚时第 0、6、12 帧双脚支撑。`Summon` 两端共用原片首姿。休息以外 `pose.rest` 为 `{"clip":"None","frame":0,"tick":0,"cue":"None","amount":0}`。
+`Align` 第 0 帧复用正面站姿，第 0、6、12 帧双脚支撑。`Align` 第 12 帧、`Summon` 两端和 `Sit` 第 1 帧共用斜侧垂手站姿。椅子织好、余光消散后，双臂才从这个姿态渐渐伸向裙侧。休息以外 `pose.rest` 为 `{"clip":"None","frame":0,"tick":0,"cue":"None","amount":0}`。
 
 **道具事件**是当前状态，不是一次性脉冲。每帧按 `cue` 和 `amount` 绘制，不自设时钟，不追补错过的事件。召唤的起始拍如下，`amount = (tick − 起始拍) / (下一起始拍 − 起始拍)`。换脚时 `None` 为 0，`Ready` 固定为 1。
 
@@ -73,7 +73,7 @@ printf '%s\n' '{"elapsedUs":16667,"area":{"x":0,"y":0,"width":1280,"height":720}
 | 98 | Glow | 椅子已完整，余光消退 |
 | 106 | Ready | 只剩椅子；第 108 拍转入落座 |
 
-起坐全程保持 `Ready`，直到起身第 210 拍回到原片站姿静止段，改用 `Dismiss`，按 `(tick − 210) / 15` 淡出椅子。进入 `Departing` 即清空。椅子跟随当前 `feet` 落地，不随呼吸缩放，和魔法一样不参与命中。
+起坐全程保持 `Ready`，直到起身第 210 拍站直、双臂收回时，改用 `Dismiss`，按 `(tick − 210) / 15` 淡出椅子。进入 `Departing` 即清空。椅子跟随当前 `feet` 落地，不随呼吸缩放，和魔法一样不参与命中。
 
 拖离时 `pose.rest` 立即清空，`pose.unfold` 只传身体伸展所用的 `clip` 与 `frame`，不再触发特效或显示椅子。身体从刚才的姿态收手或伸腿、转正，最多 30 拍，途中放开也不重新计时。平时为 `{"clip":"None","frame":0}`。
 

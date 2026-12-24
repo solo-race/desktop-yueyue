@@ -17,7 +17,7 @@ EXTENSION = ("metadata.json", "extension.js", "pipe.js", "render.js", "tail.js",
 RUNTIME = ("Desktop.dll", "Desktop.deps.json", "Desktop.runtimeconfig.json", "Yueyue.dll")
 PARTS = {
     "travel": (459, ("vesper-yueyue",)),
-    "rest": (84, ("vesper-yueyue", "vesper-chair", "vesper-sit")),
+    "rest": (90, ("vesper-yueyue", "vesper-chair", "vesper-sit")),
     "gesture": (29, ("vesper-yueyue",)),
 }
 
