@@ -55,7 +55,7 @@ public sealed partial class Simulation
             // 行进优先：已在身后就不必翻面，途中变更目标也从当前角度转过去。
             if (tailTarget != -direction) ticks = TurnTicks;
         }
-        else if (step > 0 && tailYaw == tailTarget && activity is Idle or Looking or Seated)
+        else if (step > 0 && tailYaw == tailTarget && activity is Idle or Looking or Seated or Reading or Working)
         {
             ticks = ChooseSweepTicks();
             // 留够完整的一次过背，不在即将出发时探出一半又折回。
@@ -88,6 +88,9 @@ public sealed partial class Simulation
             Drowsy => (.18f, .62f, -.05f),
             Grumpy => (.32f + .32f * displeasure, 1 - .17f * displeasure, -.16f * displeasure),
             _ when Attentive && !Interrupted => (.42f, .80f, .94f),
+            _ when activity == Reading => (.22f, .67f, .08f),
+            _ when activity == Working => (.38f, .85f, .24f),
+            _ when activity == Stretching => (.27f, 1.23f, .92f),
             _ => (.32f, 1, 0)
         };
         float energy = 1 - .2f * fatigue;

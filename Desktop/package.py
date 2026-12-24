@@ -13,7 +13,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 DESKTOP = Path(__file__).resolve().parent
 OUTPUT = DESKTOP.parent / "local/output"
 BIN = DESKTOP / "bin/Release/net10.0"
-EXTENSION = ("metadata.json", "extension.js", "pipe.js", "render.js", "tail.js", "atlas.js", "spell.js")
+EXTENSION = ("metadata.json", "extension.js", "pipe.js", "render.js", "tail.js", "atlas.js", "spell.js", "desk.js")
 RUNTIME = ("Desktop.dll", "Desktop.deps.json", "Desktop.runtimeconfig.json", "Yueyue.dll")
 PARTS = {
     "travel": (459, ("vesper-yueyue",)),
@@ -105,6 +105,7 @@ def main():
             shutil.copyfile(regular(BIN / name), root / "bin" / name)
         subprocess.run(["gjs", "-m", DESKTOP / "pack.js", sprites, root / "sprites"], check=True)
         subprocess.run(["gjs", "-m", DESKTOP / "tests/render.js", root], check=True)
+        subprocess.run(["gjs", "-m", DESKTOP / "tests/desk.js", root], check=True)
 
         files = [*EXTENSION, *(f"bin/{n}" for n in RUNTIME), "sprites/motion.json", "sprites/pixels.rgba"]
         out.mkdir(parents=True)

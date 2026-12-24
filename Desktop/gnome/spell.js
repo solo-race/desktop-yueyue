@@ -9,6 +9,9 @@ const GOLD = [1, .83, .55];
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = t => Math.max(0, Math.min(1, t));
 
+// 织桌接着用同一枚 Token、丝线和余光。
+export {token, thread, spark, light, mix, GOLD, SILVER, WINE};
+
 function spark(cr, x, y, r, color, alpha = 1) {
     cr.moveTo(x, y - r);
     cr.lineTo(x + r * .23, y - r * .22);

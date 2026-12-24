@@ -2,8 +2,11 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 export class FramePipe {
-    constructor(dllPath, onFrame, onError) {
-        this._process = Gio.Subprocess.new(['/usr/bin/dotnet', dllPath],
+    constructor(dllPath, onFrame, onError, {detectWork = false} = {}) {
+        const argv = ['/usr/bin/dotnet', dllPath];
+        if (detectWork)
+            argv.push('--detect-work');
+        this._process = Gio.Subprocess.new(argv,
             Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
         this._stdin = this._process.get_stdin_pipe();
         this._stdout = this._process.get_stdout_pipe();

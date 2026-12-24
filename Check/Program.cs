@@ -8,6 +8,7 @@ try
         Checks.FirstLift();
         Checks.TimelineAndGestures();
         Checks.BehaviorAndStability();
+        Checks.DeskActivities();
         Console.WriteLine("全部检查通过。");
         return 0;
     }

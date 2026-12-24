@@ -10,6 +10,7 @@ public sealed partial class Simulation
     private Vector2? stillPoint;
     private Vector2 focus, eyes, head;
     private Unfold unfold;
+    private DeskExit? deskExit;
     private int dwell;
     private long lookUntil, surpriseUntil, happyUntil, proudUntil, nextTap;
 
@@ -58,10 +59,17 @@ public sealed partial class Simulation
 
     private void Detach()
     {
-        // 立刻收掉椅子。身体从当前帧开始舒展，不让头和手瞬间跳到正面站姿。
         drag.CanTap = false;
-        var rest = SampleRest(paused.Activity, paused.Age);
+        UnfoldFrom(paused.Activity, paused.Age);
+    }
+
+    // 立刻收掉道具。身体从当前帧开始舒展，不让头和手瞬间跳到正面站姿。
+    private void UnfoldFrom(Activity action, int tick)
+    {
+        var rest = SampleRest(action, tick);
         unfold = new(rest.Clip, rest.Frame);
+        var gesture = SampleDesk(action, tick);
+        deskExit = gesture.Motion == DeskMotion.None ? null : new(action, gesture.Motion, gesture.Tick, 0);
     }
 
     private void TickPose()
@@ -79,6 +87,8 @@ public sealed partial class Simulation
             RestClip.Align when unfold.Frame > 1 => new(RestClip.Align, unfold.Frame - 1),
             _ => default
         };
+        if (deskExit is { } exit)
+            deskExit = unfold == default ? null : exit with { Elapsed = exit.Elapsed + 1 };
         displeasure = MathF.Max(0, displeasure - Dt / 12);
         Vector2 eyeOrigin = feet - new Vector2(0, Size * (.84f - .17f * Sit));
         // 同一停留点只触发一次。持握和落地中不计时。
@@ -90,11 +100,16 @@ public sealed partial class Simulation
         }
 
         // 使用屏幕方向，不随角色翻面而镜像。
+        var body = Body;
         Vector2 gaze = Attentive
             ? Vector2.Clamp((focus - eyeOrigin) / Size, -Vector2.One, Vector2.One)
             : activity == Looking ? new(.8f * MathF.Sin(Progress * MathF.Tau), -.2f)
             : activity == Turning && clip == TravelClip.TurnOut ? new(direction * .55f, 0)
-            : Body.Action == Summoning ? SpellGaze(Body.Tick)
+            : body.Action == Summoning ? SpellGaze(body.Tick)
+            : body.Action == Reading ? new(.28f, .48f)
+            : body.Action == Working ? new(.45f, .16f)
+            : body.Action is Furnishing or Clearing ? new(.4f, .55f)
+            : body.Action == Stretching ? new(0, -.38f)
             : new(facing * (activity == Walking ? .45f : .08f), 0);
         eyes = Vector2.Lerp(eyes, gaze, .45f);
         head = Vector2.Lerp(head, gaze, .12f);
@@ -143,7 +158,7 @@ public sealed partial class Simulation
     }
 
     // 按身体动作的整数拍采样，不把 Held 的进度或四舍五入的屈身量当作动画时钟。
-    private static Rest SampleRest(Activity action, int tick)
+    private Rest SampleRest(Activity action, int tick)
     {
         int frame = tick * RestFps / Hz;
         return action switch
@@ -151,11 +166,14 @@ public sealed partial class Simulation
             Aligning => new(RestClip.Align, frame, tick, PropCue.None, 0),
             Summoning => Summon(tick),
             SittingDown => new(RestClip.Sit, 1 + frame, tick, PropCue.Ready, 1),
-            Seated => new(RestClip.Sit, SitFrames, tick, PropCue.Ready, 1),
-            // 反放到站直、双臂从裙侧放下时才收椅。
-            StandingUp when tick >= SitTicks - DismissTicks => new(RestClip.Sit, SitFrames - frame, tick,
+            Seated or Reading or Working => new(RestClip.Sit, SitFrames, tick, PropCue.Ready, 1),
+            // 短休在站直时收椅；桌前活动要等伸腰和撤桌都结束。
+            StandingUp when !DeskPlan && tick >= SitTicks - DismissTicks => new(RestClip.Sit, SitFrames - frame, tick,
                 PropCue.Dismiss, (float)(tick - (SitTicks - DismissTicks)) / DismissTicks),
             StandingUp => new(RestClip.Sit, SitFrames - frame, tick, PropCue.Ready, 1),
+            Clearing when tick >= ClearTicks - DismissTicks => new(RestClip.Align, AlignFrames, tick,
+                PropCue.Dismiss, (float)(tick - (ClearTicks - DismissTicks)) / DismissTicks),
+            Furnishing or Stretching or Clearing => new(RestClip.Align, AlignFrames, tick, PropCue.Ready, 1),
             Departing => new(RestClip.Align, AlignFrames - frame, tick, PropCue.None, 0),
             _ => default
         };
@@ -164,7 +182,7 @@ public sealed partial class Simulation
     private float Sit => Body.Action switch
     {
         SittingDown => Body.Phase,
-        Seated => 1,
+        Seated or Reading or Working => 1,
         StandingUp => 1 - Body.Phase,
         _ => 0
     };
@@ -179,6 +197,6 @@ public sealed partial class Simulation
             blink = MathF.Max(blink, rest.Frame switch { 57 or 61 => .55f, >= 58 and <= 60 => 1, _ => 0 });
         Travel travel = action is Walking or Turning ? new(clip, direction, phase) : default;
         return new(Mood, Attentive, eyes, head, Mood == Drowsy ? .55f + .45f * blink : blink,
-            CurrentTail(), travel, Sit, rest, unfold);
+            CurrentTail(), travel, Sit, rest, unfold, SampleDesk(action, tick), deskExit);
     }
 }

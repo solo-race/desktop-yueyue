@@ -10,12 +10,23 @@ static partial class Checks
 
     private static void TravelAndSupport()
     {
-        var t = new Trial(size: 240, desk: new Workspace(-1280, 40, 1280, 680));
-        float stride = ProjectedStride(t.Sim.Size);
+        // 每个开场采五程普通散步，避免把半小时活动或让位的一步当成散步。
         var endings = new HashSet<(int Direction, TravelClip Clip)>();
-        for (int walk = 0; walk < 20; walk++)
+        foreach (int seed in new[] { 27, 3, 11, 285 })
+        {
+            var t = new Trial(seed, size: 240, desk: new Workspace(-1280, 40, 1280, 680));
+            SampleWalks(t, endings);
+        }
+        if (endings.Count != 4) throw new InvalidOperationException("没有覆盖双向左右脚收步");
+    }
+
+    private static void SampleWalks(Trial t, HashSet<(int Direction, TravelClip Clip)> endings)
+    {
+        float stride = ProjectedStride(t.Sim.Size);
+        for (int walk = 0; walk < 5; walk++)
         {
             t.Until(f => f.Pose.Travel.Clip == TurnOut, 90 * Simulation.Hz, "没有开始侧身走路");
+            t.Expect(t.State.Plan.Reason == Reason.Wander, "不是普通散步");
             float start = t.State.Feet.X, target = t.State.Plan.TargetX!.Value;
             int d = Math.Sign(target - start);
             int steps = (int)MathF.Round(2 * MathF.Abs(target - start) / stride);
@@ -68,7 +79,6 @@ static partial class Checks
             t.Expect(t.State.Pose.Travel == default && t.State.Plan.Reason == Reason.Arrived &&
                 t.State.Feet.X == target && t.State.Contact == Contact.Both, "转回后未双脚站稳");
         }
-        t.Expect(endings.Count == 4, "没有覆盖双向左右脚收步");
     }
 
     private static void PauseTravel()

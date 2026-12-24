@@ -7,9 +7,9 @@ import Gio from 'gi://Gio';
 export const {Renderer, WIDTH, HEIGHT, paintTail, paintBehind} =
     await import(Gio.File.new_for_path(ARGV[0]).get_child('render.js').get_uri());
 
-export function replay(root, area, ticks) {
+export function replay(root, area, ticks, workHint) {
     const lines = ticks.map(([elapsedUs, kind, x, y]) => JSON.stringify({
-        elapsedUs, area, inputs: kind ? [{offsetUs: elapsedUs, kind, x, y}] : [],
+        elapsedUs, area, workHint, inputs: kind ? [{offsetUs: elapsedUs, kind, x, y}] : [],
     }));
     const child = Gio.Subprocess.new(['/usr/bin/dotnet', `${root}/bin/Desktop.dll`],
         Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);

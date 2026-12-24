@@ -196,7 +196,8 @@ export default class YueyueExtension extends Extension {
         this._area = {x, y, width, height};
         try {
             this._pipe ??= new FramePipe(`${this.path}/bin/Desktop.dll`,
-                frame => this._pet.display(frame, this._area), error => this._failed(error));
+                frame => this._pet.display(frame, this._area), error => this._failed(error),
+                {detectWork: true});
         } catch (error) {
             this._failed(error);
             return;

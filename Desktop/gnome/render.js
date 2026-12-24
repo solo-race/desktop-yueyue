@@ -1,6 +1,7 @@
 import {Atlas, CYCLE} from './atlas.js';
 import {drawTail} from './tail.js';
 import {props, drawSpell} from './spell.js';
+import {drawDesk} from './desk.js';
 
 // 父节点固定在整数逻辑像素；纹理、尾根和拾取共享同一套亚像素坐标。
 export const WIDTH = 416;
@@ -98,7 +99,10 @@ export class Renderer {
                 boxes.push([l, a, r - l, b - a]);
         }
 
-        const {chair, spell} = props(this.atlas, rest, pose.tip, {x: x(0), y: y(0), scale: PX}, this._chair);
+        const origin = {x: x(0), y: y(0), scale: PX};
+        const {chair, spell} = props(this.atlas, rest, pose.tip, origin, this._chair);
+        const desk = frame.pose.desk.item === 'None' ? null
+            : {...frame.pose.desk, ...origin, crown: this.atlas.chair.crown};
         this._chair = chair;
         const [u, v, width, height] = pose.crop;
         const [tx, ty] = pose.tail;
@@ -109,7 +113,7 @@ export class Renderer {
         const rootY = y(ty) - tail.root.y;
         const tailY = Math.min(rootY, fy - 13 - tail.heart.y);
         return {
-            index, face, left, top, boxes, chair, spell,
+            index, face, left, top, boxes, chair, spell, desk,
             x: x(u), y: y(v), width, height, sx: PX, sy,
             pixels: this.atlas.image(index, face),
             tailX: x(tx) - rootShift - tail.root.x, tailY, rootShift, rootDrop: rootY - tailY,
@@ -124,8 +128,10 @@ export function paintTail(cr, frame, image) {
     cr.restore();
 }
 
-// 法术和尾巴共用不接收鼠标的绘制面，位于椅子和身体之间。
+// 法术、尾巴和测试桌具共用不接收鼠标的绘制面，身体始终在最前。
 export function paintBehind(cr, frame, image) {
     drawSpell(cr, image.spell);
     paintTail(cr, frame, image);
+    if (image.desk)
+        drawDesk(cr, image.desk);
 }

@@ -277,6 +277,8 @@ static partial class Checks
         });
         turn.Expect(behind, "转身时尾巴没有绕过背后");
 
+        // 另一种转身从同一开场独立取样，不等待随后的长时间阅读结束。
+        turn = new Trial();
         turn.Until(f => f.Pose.Travel.Clip == TravelClip.TurnOut && f.Progress == 0 && !NeedsTailTurn(f),
             120 * Simulation.Hz, "没有遇到尾巴已在身后的转身");
         int direction = turn.State.Pose.Travel.Direction;

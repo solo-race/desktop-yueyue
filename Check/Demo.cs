@@ -29,6 +29,7 @@ static class Demo
                     TravelClip.PlantRight => "右脚支撑收步", _ => "走路"
                 },
                 Aligning => "转身就位", Summoning => "召唤椅子", SittingDown => "坐下", Seated => "坐着",
+                Furnishing => "织桌布置", Reading => "读书", Working => "办公", Stretching => "伸懒腰", Clearing => "撤物",
                 StandingUp => "起身", Departing => "转回正面",
                 Held => "被拎住", Falling => "下落", Sliding => "滑行", Landing => "缓冲",
                 _ => throw new ArgumentOutOfRangeException()
@@ -55,6 +56,8 @@ static class Demo
                     Reason.Tired => "·走累了", Reason.Rest => "·休息", Reason.Rested => "·歇好了",
                     Reason.Arrived => "·到达", Reason.Resume => "·接着走", Reason.Released => "·站稳",
                     Reason.Relocated => "·离得太远", Reason.PassedTarget => "·走过头了",
+                    Reason.FreeTime => "·空闲", Reason.Bored => "·无聊", Reason.WorkHint => "·工作氛围",
+                    Reason.MovementBreak => "·走动休息", Reason.ResumeDesk => "·继续", Reason.Refreshed => "·歇好了",
                     Reason.Upset => f.Plan.Intent == Intent.Walk ? "·赌气走开" : "·闹脾气",
                     _ => ""
                 };

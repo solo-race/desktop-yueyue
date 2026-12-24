@@ -22,13 +22,15 @@ public readonly record struct Input(TimeSpan At, Pointer Kind, Vector2 Position 
 public enum Activity
 {
     Idle, Looking, Turning, Walking, Aligning, Summoning, SittingDown, Seated, StandingUp, Departing,
-    Held, Falling, Sliding, Landing
+    Held, Falling, Sliding, Landing,
+    Furnishing, Reading, Working, Stretching, Clearing
 }
-public enum Intent { Idle, Look, Walk, Rest }
+public enum Intent { Idle, Look, Walk, Rest, Read, Work }
 public enum Reason
 {
     Start, Pause, Curious, Wander, Tired, Rest, Rested, Arrived, Resume,
-    Relocated, PassedTarget, WorkspaceChanged, Upset, Released
+    Relocated, PassedTarget, WorkspaceChanged, Upset, Released,
+    FreeTime, Bored, WorkHint, MovementBreak, ResumeDesk, Refreshed
 }
 public readonly record struct Plan(Intent Intent, Reason Reason, float? TargetX = null);
 
@@ -50,6 +52,15 @@ public readonly record struct Rest(RestClip Clip, int Frame, int Tick, PropCue C
 // 离椅后的短暂伸展只采样身体，不携带道具或动画事件。
 public readonly record struct Unfold(RestClip Clip, int Frame);
 
+// 和 Rest 同拍的桌前采样。Amount 是已织出的比例，撤物时递减；
+// Tick 只在当前 Motion 内计数，按住时也不由宿主续播。
+public enum DeskItem { None, Book, Computer }
+public enum DeskCue { None, Relay, Legs, Top, Item, Glow, Ready }
+public enum DeskMotion { None, Reach, Scan, TurnPage, Type, Review, Release, Extend, Hold, Relax }
+public readonly record struct Desk(DeskItem Item, DeskCue Cue, float Amount, DeskMotion Motion, int Tick);
+// 脱离时只保留身体的起点，不带道具事件。Tick 固定在中断拍，Elapsed 随 Unfold 推进。
+public readonly record struct DeskExit(Activity Source, DeskMotion Motion, int Tick, int Elapsed);
+
 // 16 节尾巴的桌面投影。Heart 是最后一节接入心形凹口的点，不参与身体命中。
 // 直接按值保留关节，旧帧不会引用模拟下一步要写入的缓冲区。
 public readonly record struct Tail(
@@ -60,7 +71,8 @@ public readonly record struct Tail(
 
 // 眼神和头部朝向是屏幕空间偏移（各轴 -1..1）。Blink 是闭合量，Sit 是屈身量（0..1）。
 public readonly record struct Pose(Expression Expression, bool Attentive, Vector2 Eyes,
-    Vector2 Head, float Blink, Tail Tail, Travel Travel, float Sit, Rest Rest, Unfold Unfold);
+    Vector2 Head, float Blink, Tail Tail, Travel Travel, float Sit, Rest Rest, Unfold Unfold,
+    Desk Desk, DeskExit? DeskExit);
 
 // Progress 在 Stride 时为步态周期，限时动作时为完成度。Plan 是自主意图，手中及落地前暂停执行。
 public readonly record struct Frame(long Step, Vector2 Feet, Vector2 Velocity, int Facing,

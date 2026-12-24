@@ -43,9 +43,9 @@ public sealed partial class Simulation
     {
         Vector2 next = input.Position - drag.Grip;
         float distance = Vector2.Distance(next, drag.Sample) / Size;
-        if (plan.Intent == Intent.Rest && drag.CanTap)
+        if (ChairPlan && drag.CanTap)
         {
-            // 轻点抖动不带动椅子。真正拖走（包括沿地面）后本次抓取不能再恢复原姿。
+            // 轻点抖动不带动桌椅。真正拖走（包括沿地面）后本次抓取不能再恢复原姿。
             if (distance < TapRadius) return;
             Detach();
         }

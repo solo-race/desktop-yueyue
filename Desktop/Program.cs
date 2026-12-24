@@ -2,6 +2,13 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Yueyue;
 
+if (args is not ([] or ["--detect-work"]))
+{
+    Console.Error.WriteLine("用法：Desktop [--detect-work]");
+    return 2;
+}
+bool detectWork = args.Length != 0 && OperatingSystem.IsLinux();
+TimeSpan nextProbe = TimeSpan.Zero;
 var json = new JsonSerializerOptions
 {
     PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -48,8 +55,17 @@ try
             batch[i] = new(simulation.Elapsed + TimeSpan.FromMicroseconds(sample.OffsetUs),
                 kind, new(sample.X, sample.Y));
         }
+        // 重放提示覆盖本段。实机在段末才知道的信号只影响下一段，暂停时不轮询。
+        if (!detectWork) simulation.WorkHint = request.WorkHint;
         simulation.Advance(TimeSpan.FromMicroseconds(request.ElapsedUs), batch);
-        Console.WriteLine(JsonSerializer.Serialize(simulation.State, json));
+        var frame = simulation.State;
+        if (detectWork && simulation.Elapsed >= nextProbe)
+        {
+            // 已选定的活动、走动休息和续做都不消费提示，不必在这半小时反复查进程。
+            simulation.WorkHint = frame.Plan.Intent is not (Intent.Read or Intent.Work) && WorkSignal.Detect("/proc");
+            nextProbe = simulation.Elapsed + TimeSpan.FromSeconds(30);
+        }
+        Console.WriteLine(JsonSerializer.Serialize(frame, json));
         Console.Out.Flush();
         number++;
     }
@@ -76,7 +92,7 @@ static bool ReadLine(Stream stream, Span<byte> buffer, out int length)
 }
 
 [method: JsonConstructor]
-readonly record struct Request(int ElapsedUs, Area Area, Sample[] Inputs);
+readonly record struct Request(int ElapsedUs, Area Area, Sample[] Inputs, bool WorkHint = false);
 [method: JsonConstructor]
 readonly record struct Area(float X, float Y, float Width, float Height);
 [method: JsonConstructor]

@@ -20,6 +20,8 @@ public sealed partial class Simulation
 
     public TimeSpan Elapsed { get; private set; }
     public float Size { get; }
+    // 宿主在推进前提供的当前倾向；只在空闲决策点采样，不触发动作。
+    public bool WorkHint { get; set; }
     public Frame State => new(step, feet, velocity, facing, activity, Progress, OnFloor, Support,
         plan, fatigue, displeasure, interactions, CurrentPose());
 
@@ -30,6 +32,7 @@ public sealed partial class Simulation
         desk = workspace;
         Size = size;
         random = new Random(seed);
+        deskRandom = new Random(seed ^ 0x517A231B);
         // 摆尾的抽签不能改变下一次出行、休息或轻点的结果。
         tailRandom = new Random(~seed);
         feet = new(desk.Left + desk.Width / 2, desk.Floor);
