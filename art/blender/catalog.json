@@ -10,7 +10,19 @@
     "voile":     "45570e8953e429ce7918a10396a9847eadf4677ea785b40b3980452cfb6c2f8d",
     "r12":       "38a0eb0b2163644a6f1451b5e46843662bceca00ef128cabd40a4821db4a2c29",
     "t12":       "7ae60a25ada2bfc346be7f4df9bdd6739dd002320fc3e9fb6a1390da15a24d39",
-    "cove":      "4dcab1d7a385fdf3a96765be9a7787c74a42074bdaedc22cd2b365fafed4d9db"
+    "cove":      "4dcab1d7a385fdf3a96765be9a7787c74a42074bdaedc22cd2b365fafed4d9db",
+    "vesper-yueyue": "34a69c37b20cd5d18518f62d0f87cf26fffb7182f3c89ee0cb96df1ccc912a86",
+    "vesper-chair": "3c0a83c378a7da3cd07ed3b57cb0e05d4fa5b6b59cb34ca36770dc7736f68327",
+    "vesper-desk": "463aa344711f62ba5c4b237b82a01d041745c4d21d8b8243b59b8af0c7320df5",
+    "vesper-book": "3b4580e5fbc11226d3663fcf7daaea8aa80d74d7cf0f5bd9d45cbdf11a6328ce",
+    "vesper-volume": "d57d11f32dd96a2105f3741c7f0fc052ad1e21e5ac36ed7ab487d59dd3de5292",
+    "vesper-keyboard": "adb639b61de79db1f13da773f213cba126c3a6f8fc64ce3591a98d84b89b06cd",
+    "vesper-monitor": "764375043cc32f956574c0b66dad6e214701208f6f65f5e988db8a21d97d38c4",
+    "vesper-tower": "136cd13f6221b16074de766bd7108f106d1cf738e6a4de3904ad5ab46a2b30f9",
+    "vesper-mouse": "9b96a77f40a85224538b28e564df25bc834cd201b073ce699acaf5ef8aad56d7",
+    "vesper-rest": "3024128183743e43c8703d2f70f981d0aa43029f43f898118f5b17b8f7cd7872",
+    "vesper-read": "9b3f37f2b39df12e4511c1736ccc1e3334c2d940e6650a7b98268608e8068aa9",
+    "vesper-work": "5fb68d6dd6d34e473425f756489fdb2160d060237c2c83d0561018b5c9512b30"
   },
   "selected_reed_shoulder_sha256": "2d3ae27978846053a8b873074f95b0be937ab9c1247219e43fb6bb3887a514e2",
   "stages": {

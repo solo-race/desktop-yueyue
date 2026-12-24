@@ -37,6 +37,8 @@ Cove 中本地追加的对象会保留来源路径（可能含 Windows 盘符）
 
 ## Vesper｜恶魔角与书房试装
 
+已选基线是 **Vesper 人物、8 件独立道具和 3 个静态试姿**，详见[选型记录](../memory/models.yaml)。私有副本按 `vesper-小写文件名.blend` 存放，例如 `local/input/vesper-yueyue.blend`。以清单中的 SHA-256 识别，不以重建目录或同名文件替换。**落座动画 Sit 不在选定范围内。**
+
 只需道具时运行第一条，无需人物输入。第二条是完整重建，**已包含**道具；另需 `cove.blend`、`inventory.json`、`crescent.blend` 和 Blender 的 H.264 编码支持。
 
 ```sh
@@ -47,7 +49,7 @@ python3 art/blender/build.py vesper
 - **单件**：从各自的 `.blend` 追加 `Collection → Vesper | 名称`，移动同名根物体，不必连摄影棚一起载入。`Chair`、`Desk` 落地，`Tower`、`Monitor`、`Keyboard`、`Mouse`、摊开的 `Book` 和合上的 `Volume` 放在承托面上。开合是两件独立模型，不是翻页动画。
 - **家具材质**：用 Cycles 查看[胡桃木与黄铜](../../art/blender/vesper/joinery.py)。`preview/Top.png` 看桌面拼板、嵌线和皮面，`Stile.png` 看椅柱与绗缝，`Pull.png`、`Stone.png` 看拉环包浆和镶座中的石榴石。这四张近景在单件配方中也会生成，不改变保存的全景机位。
 - **对位**：`props.json` 记录局部包围盒、接触空物体和[组合坐标](../../art/blender/vesper/layout.py)，单位 mm，写入 Blender 位置时除以 1000。月月面朝 −Y，左手在 +X；坐面高 454，桌根在椅前 625，桌面高 735。桌上物品正面朝向月月。以 `seat`、`top`、`page.L`、`key.F`、`palm` 等为动作参考点。
-- **人物**：`Yueyue.blend` 保留第 21 帧的 Reed × Lune 试装。[暗红棕角](../../art/blender/vesper/horns.py)与顶发共用发座，根部重新分束。骨节和纵脊由几何塑形，细纹沿角的生长方向。手和肩在身体专用材质中混入与面部相近的绘制光，保留袖口与指间的阴影。原输入和选定基准不变。
+- **人物**：`Yueyue.blend` 保留第 21 帧的 Reed × Lune 试装。[暗红棕角](../../art/blender/vesper/horns.py)与顶发共用发座，根部重新分束。骨节和纵脊由几何塑形，细纹沿角的生长方向。手和肩在身体专用材质中混入与面部相近的绘制光，保留袖口与指间的阴影。不改写上游头颈、服装和鞋履基准。
 - **动作**：播放 `Sit.blend`（24 fps，第 1–66 帧），可按时间标记检查后探、顺裙、落座和收手。第 7–55 帧为 49 个烘焙姿态。后片从髋下顺向膝部，前片铺过膝盖。单椅 `Rest.blend`、阅读 `Read.blend` 和左手键盘、右手鼠标的 `Work.blend` 是独立静态试姿，不是通用骨架，也不替换桌宠图集。
 - **复核**：`preview/` 含单件、试装和细节 PNG，完整配方另有 `Sit.mp4`。长焦后移控制透视，家具镜头用平移保持竖线平行，手部特写单独对焦。看 `Parting`、`Nape` 核对角根与发流，看 `Hands`、`Pages`、`Keys` 核对接触。完整配方最后才写 `vesper.json`，记录重开后的角根相交范围、裙边、手指间距、动作末帧误差及视频信息。采样检查不代替造型验收。
 

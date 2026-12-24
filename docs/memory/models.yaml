@@ -55,3 +55,17 @@ selections:
     checks: [reopen, revert_to_base, neck_seam, blink, hair, shoulder_sweep]
     save_sampled_pose: false
     source: art/blender/reed/validation.py
+  vesper:
+    recipe: vesper
+    revision: 42cc7b7
+    design: Vesper 角冠与书房
+    character: vesper-yueyue
+    frame: 21
+    props:
+      furniture: [vesper-chair, vesper-desk]
+      computer: [vesper-tower, vesper-monitor, vesper-keyboard, vesper-mouse]
+      books: [vesper-book, vesper-volume]
+    static_fittings: [vesper-rest, vesper-read, vesper-work]
+    excludes: [Sit.blend]
+    hashes: art/blender/catalog.json
+    source: art/blender/vesper/fitting.py
