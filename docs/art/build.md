@@ -72,19 +72,41 @@ python3 art/blender/build.py vesper-sit
 
 ## 导出 Vesper 桌宠姿态
 
-[桌面版](../ubuntu.md)仅使用已选的 `vesper-yueyue.blend`、`vesper-chair.blend` 和 `vesper-sit.blend`，无需重新烘焙落座、重建试姿或渲染原片。放入 `local/input/` 后运行：
+[桌面版](../ubuntu.md)使用已选人物、顺裙落座和八件道具，不读取三个静态试姿。按[索引](index.yaml)的 `desktop_sprites.inputs` 准备十个 `键.blend` 文件，放入 `local/input/`。不重建人物、道具或起坐原片。
+
+**先查接触，再审片。** 执行 `python3 art/blender/vesper_sprites.py check-desk`。该命令只在 Blender 后台[检查几何](../../art/blender/vesper/desk_check.py)，不渲染、不接受输出或复用目录。它核对原起坐与两种组合的净空、垂手和坐稳接缝、循环及倒序取样，再逐姿检查 296 个样本的鞋底、手腕、袖口、裙面和道具关系。夹页时两个指腹须在纸的两面；敲键时核对键位、压下与离键，并检查抬头朝向。输出距离单位 mm，腕角单位度。只测指定网格和采样拍，不保证所有表面在任意时刻都无自交。
+
+正式导出前，用[同一套动作](../../art/blender/vesper/desk.py)低采样看关键帧和短回放。对已校验的输入创建 `take = Take(inputs)`，按 60 Hz 的局部拍调用 `take.pose(clip, tick)`，再用 `take.table.show(item, take.away, chair=True)` 摆上整组。平时取 `item = take.item`；伸腰分别用 `Book` 和 `Computer`，先把翻页或敲键取到第 0 拍，再取伸腰姿态。退让时须扩幅，不能按人物画布裁掉桌脚。
+
+看翻页第 24、52、96 拍的夹页、过脊和松指衔接；看 F、J、D、K 依次受力、双手回悬和抬头；从双侧看抬臂、停留与落臂，特别检查腋下、折腕、袖口、裙面、鬓发和角。
+
+### 复用与导出
+
+**只增加桌前动作时**，从符合基准的完整导出原样复制前三组，保持原 578 姿的编号、图像和记录。下例的 `src` 指向含这三组的目录，`out` 必须不存在：
+
+```sh
+src=local/output/vesper-motion
+out=local/output/vesper-study
+mkdir "$out" &&
+  cp -R "$src/travel" "$src/rest" "$src/gesture" "$out/" &&
+  python3 art/blender/vesper_sprites.py desk --out "$out/desk"
+```
+
+**没有可复用片源时**，按需分别导出四组：
 
 ```sh
 python3 art/blender/vesper_sprites.py travel
 python3 art/blender/vesper_sprites.py rest
 python3 art/blender/vesper_sprites.py gesture
+python3 art/blender/vesper_sprites.py desk
 ```
 
-[导出器](../../art/blender/vesper_sprites.py)支持 `--inputs 目录`、`--blender 可执行文件` 和 `--out 新目录`。默认分别写到 `local/output/vesper-motion/` 下的同名子目录。CPU 渲染较久，若中断，在同一配方、输入和 Blender 构建下用 `--reuse 原子目录 --out 新子目录` 核验并复制完成的姿态。打包前把各组完整输出放到同一新父目录下，保持组名不变；缺少最终 `motion.json` 的组不能使用。
+[导出器](../../art/blender/vesper_sprites.py)支持 `--inputs 目录`、`--blender 可执行文件` 和 `--out 新目录`。默认分别写到 `local/output/vesper-motion/` 下的同名子目录。中断后在相同输入、Blender 构建和配方源码下用 `--reuse 原子目录 --out 新子目录`，按 `progress.jsonl` 核验并复制已完成的姿态；桌具底图会重绘。不要在原目录续写或修改校验记录。
 
 - `travel`：从保留角冠和鞋袜的已选人物导出 459 组站姿和双向步态。沿用[原有步法](#身体和衣发共用的姿态)，不再打包坐地试姿。
 - `rest`：[接步和起坐](../../art/blender/vesper/desktop.py)共 90 组。11 个换脚姿态连接正面和斜侧垂手站姿。起坐第 1–6 帧从垂手过渡到伸手顺裙，第 7–79 帧直接读取原片的 73 个绝对形态键，第 79–90 帧共用末姿。独立眼神裁片所需的活头部先与原片核对，允许误差 0.001 mm。椅子仅导出一张透明 `chair.png`，椅脚、座框、靠背和顶饰用同一机位投影。
 - `gesture`：[双臂动作](../../art/blender/vesper/point.py)使用人物原骨架，左手抬起点触，右臂稍后随动，袖口跟随骨骼。30 fps，第 0、32 帧共用斜侧垂手站姿，19–20 帧指腹接触，18 和 21 帧姿态相同，实际另导出 29 组。`tip` 取自食指末节蒙皮求值后的指腹表面点。只导出人物和坐标；Token、粒子、银线与椅子的显现由[桌面绘制端](../../Desktop/gnome/spell.js)按[模拟事件](../desktop-protocol.md#自主休息与起坐)生成。
+- `desk`：[按 30 fps 取样](../../art/blender/vesper/workbench.py)，只存两种伸手各 29 姿、翻页 60、交错敲键 48、抬头 41、伸腰 89。[打包](../../Desktop/pack.js)后新增索引 578–873。伸手两端引用坐稳和对应循环首姿，退手逆放；抬头两端引用敲键首姿，伸腰两端引用垂手站姿。[半小时活动](../desk-activities.md)复用这些片段，不烘焙整个时段、尾巴或魔法。
 
 若只改预备和施法双臂，且基准、机位、材质和顺裙未变，可从完整的 Vesper 导出复用 `travel`，并用 `rest --reuse-sit` 核对来源、帧序、椅子投影和图像校验记录。这样只渲染 11 个换脚姿态、6 个衔接姿态和 29 个手势姿态。下面假设原组在 `local/output/vesper-motion`，目标父目录尚不存在：
 
@@ -94,9 +116,17 @@ python3 art/blender/vesper_sprites.py rest --reuse-sit local/output/vesper-motio
 python3 art/blender/vesper_sprites.py gesture --out local/output/vesper-arms/gesture
 ```
 
-打包时指定 `--sprites local/output/vesper-arms`。若中途续算 `rest`，除 `--reuse` 外还要保留同一个 `--reuse-sit` 来源。
+若中途续算 `rest`，除 `--reuse` 外还要保留同一个 `--reuse-sit` 来源。上述三组仍需配齐与垂手、坐稳接缝一致的 `desk` 组。
+
+### 打包与对位
+
+打包时用 `--sprites` 指向四组的共同父目录；每组都须有最终的 `motion.json`、`progress.jsonl` 及对应图像，不用符号链接。
 
 全身图和椅子均为 432 × 576 RGBA，落脚锚点为 (216, 562)，保持步幅不变并给角尖留空。每个身体姿态另有四张 128 × 80 眼部裁片。起坐期间固定 30° 斜侧机位与 4° 俯角；身体、椅子、尾根和鼠标区域共用这一坐标系。只在本机使用透明图和导出记录，不保存对输入场景的改动。
+
+`Desk.png`、`Book.png`、`Computer.png` 分别是空桌、桌与两本书、桌与电脑四件。三图按相同像素密度扩幅到 640 × 640，左上补 (104, 32)，打包时按原图坐标 (30, 237) 共裁 474 × 339。站立时桌具退让 600 mm，坐稳后余 180 mm，抬腕后归位。
+
+归位的 173 姿另有 `编号-contact.png`：用人物遮罩渲染活动页、键帽和指间可见的桌具，替换前景原图 (96, 304) 起的 208 × 80 区域，含透明处；不要把裁片叠在静态纸页上。身体保留完整，拎起时可独立显示。用[连续动作预览](../ubuntu.md#连续动作预览)的 `desk` 模式对照 1×、2× 合成，离屏预览不代替桌面实测。
 
 ## Reed × Lune 独立试装
 

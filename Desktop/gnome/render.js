@@ -1,7 +1,7 @@
 import {Atlas, CYCLE} from './atlas.js';
 import {drawTail} from './tail.js';
 import {props, drawSpell} from './spell.js';
-import {drawDesk} from './desk.js';
+import {deskPose, furniture, drawDesk} from './desk.js';
 
 // 父节点固定在整数逻辑像素；纹理、尾根和拾取共享同一套亚像素坐标。
 export const WIDTH = 416;
@@ -17,7 +17,7 @@ function sample({clips, poses}, body, {clip, direction, phase}) {
     // 按住时 activity 已经是 Held，仍以模拟保留的动作帧为准。
     if (body.clip === 'Sit')
         return [clips.Sit[body.frame - 1], 0];
-    if (body.clip === 'Align' || body.clip === 'Summon')
+    if (body.clip === 'Align' || body.clip === 'Summon' || body.clip === 'Stretch')
         return [clips[body.clip][body.frame], 0];
     if (clip === 'Front')
         return [clips.Front[0], 0];
@@ -74,7 +74,9 @@ export class Renderer {
     prepare(frame) {
         const {rest, unfold, travel} = frame.pose;
         const body = unfold.clip === 'None' ? rest : unfold;
-        const [index, correction] = sample(this.atlas, body, travel);
+        const gesture = deskPose(this.atlas.clips, frame.pose);
+        const [index, correction] = gesture === null
+            ? sample(this.atlas, body, travel) : [gesture, 0];
         const pose = this.atlas.poses[index];
         const face = expression(frame.pose);
         const left = Math.round(frame.feet.x) - FOOT_X;
@@ -88,8 +90,18 @@ export class Renderer {
         const sy = PX * (1 + breath - .035 * land);
         const x = u => fx + correction + (u - 216) * PX;
         const y = v => fy + (v - GROUND) * sy;
+        const origin = {x: x(0), y: y(0), scale: PX};
+        const {chair, spell} = props(this.atlas, rest, pose.tip, origin, this._chair);
+        const desk = furniture(this.atlas, frame.pose, pose.patch, origin, this._desk);
+        this._chair = chair;
+        this._desk = desk;
+
         const boxes = [];
         for (const [u, v, w, h] of pose.boxes) {
+            // 身体中间的拾取带（原图 x=152–280）避开了右侧屏幕。
+            // 桌沿和物品从 y=348 起，接触裁片从 304 起。保留头、上身和腰心。
+            if (desk?.layer && v + h > (desk.patch ? 300 : 340))
+                continue;
             const a = y(v);
             const b = y(v + h);
             const limit = Math.min(30, halfWidth(a - fy, b - fy));
@@ -99,11 +111,6 @@ export class Renderer {
                 boxes.push([l, a, r - l, b - a]);
         }
 
-        const origin = {x: x(0), y: y(0), scale: PX};
-        const {chair, spell} = props(this.atlas, rest, pose.tip, origin, this._chair);
-        const desk = frame.pose.desk.item === 'None' ? null
-            : {...frame.pose.desk, ...origin, crown: this.atlas.chair.crown};
-        this._chair = chair;
         const [u, v, width, height] = pose.crop;
         const [tx, ty] = pose.tail;
         // 起坐时骨盆向椅背移动，不能把这段侧向偏移再加给贴着桌边的心尖。
@@ -128,10 +135,12 @@ export function paintTail(cr, frame, image) {
     cr.restore();
 }
 
-// 法术、尾巴和测试桌具共用不接收鼠标的绘制面，身体始终在最前。
+// 召椅魔法和尾巴在椅子与身体之间。桌具在身体前，引线盖在编织前沿。
 export function paintBehind(cr, frame, image) {
     drawSpell(cr, image.spell);
     paintTail(cr, frame, image);
-    if (image.desk)
-        drawDesk(cr, image.desk);
+}
+
+export function paintFront(cr, frame, image) {
+    drawDesk(cr, image.desk);
 }

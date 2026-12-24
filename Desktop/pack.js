@@ -3,7 +3,7 @@ import Cairo from 'cairo';
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {Atlas, EYES} from './gnome/atlas.js';
+import {Atlas, EYES, PLATES, DESK_CROP} from './gnome/atlas.js';
 
 const [source, destination] = ARGV;
 
@@ -17,15 +17,13 @@ function png(name, width, height) {
     return pixels;
 }
 
-function writeLayer(out, name, eye) {
-    const pixels = png(name, 432, 576);
-    // 保留整张眼部裁片；透明像素外再留一圈供双线性过滤。
-    let [left, top] = eye ?? [432, 576];
-    let right = eye ? left + 128 : 0;
-    let bottom = eye ? top + 80 : 0;
-    for (let y = 0; y < 576; y++) {
-        for (let x = 0; x < 432; x++) {
-            if (!pixels[(y * 432 + x) * 4 + 3])
+function writeLayer(out, name, eye, plate = false) {
+    const [width, height] = plate ? [640, 640] : [432, 576];
+    const pixels = png(name, width, height);
+    let left = width, top = height, right = 0, bottom = 0;
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            if (!pixels[(y * width + x) * 4 + 3])
                 continue;
             left = Math.min(left, x);
             top = Math.min(top, y);
@@ -33,13 +31,32 @@ function writeLayer(out, name, eye) {
             bottom = Math.max(bottom, y + 1);
         }
     }
-    if (left >= right || top >= bottom || left < 1 || top < 1 || right >= 432 || bottom >= 576)
-        throw new Error(`图层为空或超出画布：${name}`);
-    const w = right - left + 2;
-    const h = bottom - top + 2;
+    if (left >= right || top >= bottom)
+        throw new Error(`图层为空：${name}`);
+    // 保留整张眼部裁片；透明像素外再留一圈供双线性过滤。
+    if (eye) {
+        if (eye.length !== 2 || !eye.every(Number.isInteger))
+            throw new Error(`眼片坐标不符：${name}`);
+        left = Math.min(left, eye[0]);
+        top = Math.min(top, eye[1]);
+        right = Math.max(right, eye[0] + 128);
+        bottom = Math.max(bottom, eye[1] + 80);
+    }
+    if (left < 1 || top < 1 || right >= width || bottom >= height)
+        throw new Error(`图层超出画布：${name}`);
+    let crop = [left - 1, top - 1, right - left + 2, bottom - top + 2];
+    if (plate) {
+        // 三种桌具必须逐像素对齐。640² 扩幅时左、上各补了 104、32 像素。
+        const [x, y, w, h] = DESK_CROP;
+        const l = x + 104, t = y + 32;
+        if (left <= l || top <= t || right >= l + w || bottom >= t + h)
+            throw new Error(`桌具超出共同裁幅：${name}`);
+        crop = [l, t, w, h];
+    }
+    const [x, y, w, h] = crop;
     const body = new Uint8Array(w * h * 4);
     for (let row = 0; row < h; row++) {
-        const p = ((top - 1 + row) * 432 + left - 1) * 4;
+        const p = ((y + row) * width + x) * 4;
         body.set(pixels.subarray(p, p + w * 4), row * w * 4);
     }
     out.write_all(body, null);
@@ -47,7 +64,7 @@ function writeLayer(out, name, eye) {
         for (const face of EYES)
             out.write_all(png(`${name}-${face}`, 128, 80), null);
     }
-    return [left - 1, top - 1, w, h];
+    return crop;
 }
 
 function read(part) {
@@ -58,24 +75,45 @@ function read(part) {
 const travel = read('travel');
 const rest = read('rest');
 const gesture = read('gesture');
+const desk = read('desk');
 // 接入和离开共用一段；与步态正面和落座首帧的接缝直接引用同一张图。
 const offset = i => travel.poses.length + i;
 const Sit = rest.clips.Sit.map(offset);
 const Align = [travel.clips.Front[0], ...rest.clips.Align.map(offset), Sit[0]];
 const Summon = [Sit[0], ...gesture.clips.Summon.map(i => offset(rest.poses.length + i)), Sit[0]];
+const base = offset(rest.poses.length + gesture.poses.length);
+const track = name => desk.clips[name].map(i => {
+    if (!Number.isInteger(i))
+        throw new Error(`桌前动作索引不是整数：${name}`);
+    return base + i;
+});
+const TurnPage = track('TurnPage');
+const Type = track('Type');
+const BookReach = [Sit.at(-1), ...track('BookReach'), TurnPage[0]];
+const ComputerReach = [Sit.at(-1), ...track('ComputerReach'), Type[0]];
+const Review = [Type[0], ...track('Review'), Type[0]];
+const Stretch = [Align.at(-1), ...track('Stretch'), Align.at(-1)];
+const {slide, legs, rail, top, book, computer} = desk.desk;
 const manifest = {
-    clips: {...travel.clips, Align, Summon, Sit},
-    poses: [...travel.poses, ...rest.poses, ...gesture.poses],
+    clips: {...travel.clips, Align, Summon, Sit, BookReach, ComputerReach, TurnPage, Type, Review, Stretch},
+    poses: [...travel.poses, ...rest.poses, ...gesture.poses, ...desk.poses],
     chair: rest.chair,
+    desk: {slide, legs, rail, top, book, computer, crop: DESK_CROP},
 };
 const file = name => Gio.File.new_for_path(`${destination}/${name}`).create(Gio.FileCreateFlags.NONE, null);
 const output = file('pixels.rgba');
 try {
-    for (const [part, {poses}] of Object.entries({travel, rest, gesture})) {
+    for (const [part, {poses}] of Object.entries({travel, rest, gesture, desk})) {
         for (const [index, pose] of poses.entries())
             pose.crop = writeLayer(output, `${part}/${index}`, pose.eye);
     }
     manifest.chair.crop = writeLayer(output, 'rest/chair');
+    for (const name of PLATES)
+        writeLayer(output, `desk/${name}`, null, true);
+    for (const [i, pose] of desk.poses.entries()) {
+        if (pose.contact)
+            output.write_all(png(`desk/${i}-contact`, 208, 80), null);
+    }
 } finally {
     output.close(null);
 }

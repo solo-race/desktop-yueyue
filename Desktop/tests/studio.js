@@ -4,7 +4,7 @@ import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 
 // 回放使用本机打包目录中的绘制代码和模拟进程；遗漏扩展依赖时不能靠源码补齐。
-export const {Renderer, WIDTH, HEIGHT, paintTail, paintBehind} =
+export const {Renderer, WIDTH, HEIGHT, paintTail, paintBehind, paintFront} =
     await import(Gio.File.new_for_path(ARGV[0]).get_child('render.js').get_uri());
 
 export function replay(root, area, ticks, workHint) {
@@ -18,6 +18,50 @@ export function replay(root, area, ticks, workHint) {
     if (!child.get_successful() || frames.length !== lines.length)
         throw new Error('桌面模拟回放失败');
     return frames.map(line => JSON.parse(line));
+}
+
+// 两条真实自主行程。以开始读写为第 0 拍，镜头外的时间也必须经模拟推进。
+// 每次请求至多 250 ms；只在召唤、使用、休息和恢复附近逐拍取景。
+export const deskArea = {x: -1280.25, y: -53.25, width: 1280, height: 720};
+
+function intervals(step, end, stride) {
+    const ticks = [];
+    const us = n => Math.ceil(n * 1_000_000 / 60);
+    while (step < end) {
+        const next = Math.min(step + stride, end);
+        ticks.push([us(next) - us(step)]);
+        step = next;
+    }
+    return ticks;
+}
+
+export function deskJourney(root, work) {
+    const start = work ? 5841 : 6501;
+    const ticks = [];
+    let step = 0;
+    for (const [a, b] of [[-540, 540], [1680, 2040], [107760, 109920]]) {
+        ticks.push(...intervals(step, start + a - 1, 15), ...intervals(start + a - 1, start + b, 1));
+        step = start + b;
+    }
+    const frames = new Map();
+    for (const frame of replay(root, deskArea, ticks, work))
+        frames.set(frame.step - start, frame);
+    const at = t => {
+        const frame = frames.get(t);
+        if (!frame)
+            throw new Error(`桌前行程未逐拍采样：${t}`);
+        return frame;
+    };
+    if (at(0).activity !== (work ? 'Working' : 'Reading') || at(0).pose.rest.tick !== 0 ||
+        at(108000).activity !== 'StandingUp' || at(108225).activity !== 'Stretching')
+        throw new Error('自主行程或半小时边界与桌前片段不符');
+    return at;
+}
+
+// 从同一种子无干预推进到该拍，再输入按下、移动、放下等操作。
+export function deskInput(root, work, frame, events) {
+    const ticks = intervals(0, frame.step, 15);
+    return replay(root, deskArea, [...ticks, ...events], work).slice(ticks.length);
 }
 
 export function paintBody(cr, {pixels, x, y, width, height, sx, sy, opacity = 1}) {
@@ -36,4 +80,7 @@ export function paintPet(cr, frame, image) {
         paintBody(cr, image.chair);
     paintBehind(cr, frame, image);
     paintBody(cr, image);
+    if (image.desk?.layer)
+        paintBody(cr, image.desk.layer);
+    paintFront(cr, frame, image);
 }

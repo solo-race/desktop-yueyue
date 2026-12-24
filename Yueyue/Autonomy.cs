@@ -12,7 +12,7 @@ public sealed partial class Simulation
     private const int RestFps = 24, AlignFrames = 12, SitFrames = 90;
     private const int AlignTicks = AlignFrames * Hz / RestFps, SitTicks = SitFrames * Hz / RestFps;
     private const int SummonTicks = 108, HandFrames = 32, DismissTicks = 15;
-    private const float SeatLeft = .4f, SeatRight = .45f;
+    private const float SeatLeft = .4f, SeatRight = .45f, DeskRight = .76f;
     private TravelClip clip;
     private int direction;
     private float walkStart, startPhase, gait;
@@ -68,27 +68,28 @@ public sealed partial class Simulation
         else Stand(Reason.Released);
     }
 
-    private float RestX(float x)
+    private float RestX(float x, Intent intent)
     {
-        // 左侧是椅背与长发，右侧是 Token 弧线和桌子。右侧可超过窄工作区的一半。
+        // 短休只需给点触留位；桌前还要容下起坐、伸腰时向前退让的整张桌子。
         float min = desk.Left + MathF.Min(Size * SeatLeft, desk.Width / 2);
-        float max = desk.Left + (desk.Width - Size * SeatRight);
+        float max = desk.Left + (desk.Width - Size * (intent == Intent.Rest ? SeatRight : DeskRight));
         return Math.Clamp(x, min, MathF.Max(min, max));
     }
 
     private void OnDeskChanged(bool displaced, bool sidesChanged)
     {
         // 走动休息的终点只需要能落脚；让位的终点还得放得下整组道具。
-        bool seating = ChairPlan && plan.Reason != Reason.MovementBreak;
-        bool invalid = DeskPlan && !DeskFits;
+        bool seating = plan.Intent == Intent.Rest ||
+            (DeskPlan && plan.Reason != Reason.MovementBreak && Body.Action != Departing);
+        bool invalid = seating && DeskPlan && !DeskFits;
         if (plan.TargetX is float target)
             invalid |= target < MinX || target > MaxX || (!Interrupted && displaced)
-                || (seating && RestX(target) != target);
+                || (seating && RestX(target, plan.Intent) != target);
 
         if (ChairPlan)
         {
             // 落地时随地面整组重定位。手里仍须跟随抓点，不能把桌椅留在半空。
-            float x = seating && sidesChanged && plan.TargetX is null ? RestX(feet.X) : feet.X;
+            float x = seating && sidesChanged && plan.TargetX is null ? RestX(feet.X, plan.Intent) : feet.X;
             if (activity == Held && drag.CanTap &&
                 (invalid || displaced || x != feet.X || drag.UnclampedFeet.Y != desk.Floor))
             {
@@ -186,18 +187,28 @@ public sealed partial class Simulation
 
     private bool StartSeat(Intent intent, Reason reason)
     {
-        // 贴边时先沿原步态向内走一步。短休沿用原地就座的退路，整套桌椅必须放得下。
-        int inward = Math.Sign(RestX(feet.X) - feet.X);
-        float mark = feet.X + inward * (StrideLength / 2) * Size;
-        bool stepIn = inward != 0 && RestX(mark) == mark && CanStep(inward);
-        if (intent != Intent.Rest)
+        // 由右缘 .24 走到 .76，最多三步。只选能站稳的完整半周期，不滑向边界。
+        bool withDesk = intent != Intent.Rest;
+        int inward = Math.Sign(RestX(feet.X, intent) - feet.X);
+        float? target = null;
+        if (inward != 0 && CanStep(inward))
         {
-            if (!DeskFits || (inward != 0 && !stepIn)) return false;
+            for (int steps = 1; steps <= (withDesk ? 3 : 1); steps++)
+            {
+                float mark = feet.X + inward * steps * (StrideLength / 2) * Size;
+                if (RestX(mark, intent) != mark) continue;
+                target = mark;
+                break;
+            }
+        }
+        if (withDesk)
+        {
+            if (!DeskFits || (inward != 0 && target is null)) return false;
             deskDelay = DeskDelayTicks;
             idleTicks = 0;
         }
-        plan = new(intent, reason, stepIn ? mark : null);
-        if (stepIn)
+        plan = new(intent, reason, target);
+        if (target is not null)
         {
             direction = inward;
             StartTravel(TurnOut, TurnTicks);

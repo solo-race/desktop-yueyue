@@ -124,39 +124,123 @@ static partial class Checks
 
     private static void DeskSpace()
     {
-        foreach (int width in new[] { 203, 216, 264 })
+        // 伸腰第 34 拍沿地面拖开、立即放回。先双脚支撑落臂，随后才换脚；
+        // 第 6 拍接到垂手，余下 6 拍取原换脚片的偶数帧。
+        var horizontal = DeskTrial();
+        horizontal.Steps(6501 + 108000 + 225 + 34);
+        horizontal.Send(Down, horizontal.Hand);
+        horizontal.Steps(120);
+        horizontal.Send(Move, horizontal.Hand + Vector2.UnitX * 20);
+        horizontal.Send(Cancel);
+        for (int i = 1; i <= 12; i++)
+        {
+            horizontal.Steps(1);
+            var frame = horizontal.State;
+            Contact contact = i is 7 or 8 ? Contact.Left : i is 10 or 11 ? Contact.Right : Contact.Both;
+            var unfolded = frame.Pose.Unfold;
+            horizontal.Expect(frame.Grounded && frame.Contact == contact &&
+                (i < 6 ? unfolded.Clip == RestClip.Stretch : i == 12 ? unfolded == default :
+                    unfolded == new Unfold(RestClip.Align, 24 - 2 * i)),
+                "落臂换脚与地面支撑不一致");
+        }
+
+        // 突然拎到上角时左侧给长发留位，右侧避开外展手臂。即使没有新的 Move，
+        // 也要随收手、转正逐渐靠回抓点，不能把边界的变化当成一次甩动。
+        foreach (var (action, step) in new[] { (Reading, 6501 + 1854), (Working, 5841 + 72),
+            (Stretching, 6501 + 108000 + 225 + 34) })
+        {
+            bool raised = action == Stretching;
+            var corner = DeskTrial(hint: action == Working);
+            corner.Steps(step);
+            corner.Expect(corner.State.Activity == action, "没有到达桌前手势");
+            corner.Send(Down, corner.Hand);
+            corner.Steps(120);
+            var pointer = new Vector2(raised ? 0 : Wide.Left, Wide.Top);
+            corner.Send(Move, pointer);
+            var at = corner.State.Feet;
+            corner.Expect((raised ? at.X <= -98 : at.X >= Wide.Left + 94) && at.Y >= Wide.Top + 261,
+                "拖到角落裁掉发梢、手或头角");
+            corner.Steps(raised ? 12 : 30, f =>
+            {
+                corner.Expect((raised ? f.Feet.X >= at.X : f.Feet.X <= at.X) && f.Feet.Y <= at.Y &&
+                    Vector2.Distance(f.Feet, at) < (raised ? 13 : 9) && f.Velocity == default,
+                    "收手转正时抓点跳变或产生虚假速度");
+                at = f.Feet;
+            });
+            var expected = pointer + new Vector2(raised ? -57.6f : 57.6f, 240);
+            corner.Expect(Vector2.Distance(at, expected) < .001f, "转正后没有恢复普通抓取范围");
+            corner.Send(Up, pointer);
+            corner.Expect(corner.State.Interactions.LastRelease == ReleaseKind.Place &&
+                corner.State.Velocity == default, "释放边缘余量时误判甩动");
+        }
+
+        // 300 虽能容下桌椅，但从工作区中心向左整走一步就越出椅背余量。
+        foreach (int width in new[] { 203, 216, 264, 278, 300 })
         {
             var area = new Workspace(-500, -600, width, 600);
             var t = DeskTrial(hint: true, area: area);
-            if (width == 203)
-            {
-                t.Steps(180 * Simulation.Hz, f => t.Expect(f.Plan.Intent is not (Intent.Read or Intent.Work)
-                    && f.Pose.Desk == default, "没有足够的空间仍在织桌"));
-                continue;
-            }
+            t.Steps(180 * Simulation.Hz, f => t.Expect(f.Plan.Intent is not (Intent.Read or Intent.Work)
+                && f.Pose.Desk == default, "没有足够的空间仍在织桌"));
+        }
+
+        // 撤物后缩窄不必取消休息。能走一步就走，无处落脚只张望，之后不再续做。
+        foreach (int width in new[] { 216, 264 })
+        {
+            var area = new Workspace(-500, -600, 312, 600);
+            var t = DeskTrial(hint: true, area: area);
             t.Until(f => f.Activity == Working, 7200, "窄桌面没有自主办公");
             var start = t.State.Feet;
-            t.Steps(108000 + 225 + 180 + 81 + 30);
+            t.Steps(108000 + 225 + 180 + 81);
+            t.Expect(t.State.Activity == Departing && t.State.Pose.Desk == default, "撤物后未转身");
+            t.Sim.SetWorkspace(area with { Left = start.X - width / 2, Width = width });
+            t.Steps(30);
             t.Expect(t.State.Plan.Reason == Reason.MovementBreak, "窄桌面跳过了休息");
             t.Until(f => f.Activity == Looking, width == 216 ? 0 : 160, "无路可走时原地踏步");
             float distance = width == 216 ? 0 : ProjectedStride(240) / 2;
             t.Expect(MathF.Abs(MathF.Abs(t.State.Feet.X - start.X) - distance) < .001f, "未按窄处可用步幅休息");
             t.Until(f => f.Plan.Reason != Reason.MovementBreak, 360, "窄桌面未结束休息");
+            t.Expect(t.State.Plan.Reason == Reason.Refreshed, "收窄后仍在续做");
         }
 
-        var edge = new Workspace(2000, 0, 264, 720);
-        var seat = DeskTrial();
-        seat.Steps(6065);
-        seat.Sim.SetWorkspace(edge);
-        seat.Steps(1);
-        seat.Expect(seat.State.Plan is { Intent: Intent.Read, TargetX: not null }, "贴边没有先让位");
+        Trial Approach(Workspace area, int steps)
+        {
+            var t = DeskTrial();
+            t.Steps(6065);
+            t.Sim.SetWorkspace(area);
+            float x = t.State.Feet.X;
+            t.Steps(1);
+            t.Expect(t.State.Plan is { Intent: Intent.Read, TargetX: float target } &&
+                MathF.Abs(target - x - steps * ProjectedStride(240) / 2) < .001f &&
+                target >= area.Left + 96 && target <= area.Left + area.Width - 182.4f &&
+                t.State.Pose.Travel.Clip == TravelClip.TurnOut, "没有沿完整步幅向内让位");
+            t.Steps(60, f => t.Expect(f.Pose.Desk == default && f.Pose.Rest == default, "让位中提前出现桌椅"));
+            t.Expect(t.State.Pose.Travel.Clip == TravelClip.Stride, "没有进入让位步态");
+            return t;
+        }
+
+        var edge = new Workspace(2000, 0, 342, 720);
+        foreach (var (left, steps) in new[] { (-2000, -3), (-823, -2), (2000, 1) })
+        {
+            var t = Approach(edge with { Left = left }, steps);
+            var before = t.State;
+            t.Send(Down, t.Hand);
+            t.Steps(60);
+            t.Send(Cancel);
+            t.Expect(t.State.Plan == before.Plan && t.State.Pose.Travel == before.Pose.Travel &&
+                t.State.Feet == before.Feet, "取消按住丢了让位进度");
+            t.Steps(122 + 36 * Math.Abs(steps) - 60);
+            t.Expect(t.State.Activity == Aligning && t.State.Feet.X == before.Plan.TargetX &&
+                t.State.Plan.TargetX is null && t.State.Contact == Contact.Both, "未在让位终点站稳");
+        }
+
+        var seat = Approach(edge, 1);
         seat.Until(f => f.Activity == Reading, 600, "让位后没有开始阅读");
         var pose = seat.State.Pose;
         seat.Sim.SetWorkspace(Wide);
-        seat.Expect(seat.State.Feet.X == -108 && seat.State.Pose.Rest == pose.Rest &&
+        seat.Expect(MathF.Abs(seat.State.Feet.X + 182.4f) < .001f && seat.State.Pose.Rest == pose.Rest &&
             seat.State.Pose.Desk == pose.Desk, "变更工作区时没有整组贴边重定位");
         // 刚好能容纳左右两侧余量时，脚下锚点不在工作区正中。
-        seat.Sim.SetWorkspace(new Workspace(-240, 0, 204, 720));
+        seat.Sim.SetWorkspace(new Workspace(-240, 0, 278.4f, 720));
         seat.Expect(seat.State.Feet.X == -144 && seat.State.Pose.Desk == pose.Desk,
             "收窄到最小宽度时未留足桌子右侧的空间");
         seat.Sim.SetWorkspace(Wide with { Height = 239 });
@@ -176,13 +260,9 @@ static partial class Checks
             "手中改变工作区后恢复了旧进度");
 
         // 让位的终点仍能站人，但放不下桌子。即使在手中改回原尺寸，也不能再走向旧终点。
-        var approach = DeskTrial();
-        approach.Steps(6065);
-        approach.Sim.SetWorkspace(edge);
-        approach.Steps(60);
-        approach.Expect(approach.State.Pose.Travel.Clip == TravelClip.Stride, "没有进入让位步态");
+        var approach = Approach(edge, 1);
         approach.Send(Down, approach.Hand);
-        approach.Sim.SetWorkspace(edge with { Width = 216 });
+        approach.Sim.SetWorkspace(edge with { Width = 288 });
         approach.Sim.SetWorkspace(edge);
         approach.Send(Cancel);
         approach.Expect(approach.State.Plan == new Plan(Intent.Idle, Reason.WorkspaceChanged) &&

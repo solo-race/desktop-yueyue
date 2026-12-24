@@ -133,7 +133,7 @@ public sealed partial class Simulation
     private void StopAtEdges()
     {
         if ((feet.X <= MinX && velocity.X < 0) || (feet.X >= MaxX && velocity.X > 0)) velocity.X = 0;
-        if ((OnFloor && velocity.Y > 0) || (feet.Y <= desk.Top + Size && velocity.Y < 0)) velocity.Y = 0;
+        if ((OnFloor && velocity.Y > 0) || (feet.Y <= MinY && velocity.Y < 0)) velocity.Y = 0;
     }
 
     private void TouchDown()

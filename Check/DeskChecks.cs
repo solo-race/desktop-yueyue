@@ -34,8 +34,9 @@ static partial class Checks
         hinted.Until(f => f.Activity == Reading, 90 * Simulation.Hz, "后台常驻时没有重新选到阅读");
         DeskRates(27, Reading);
         DeskRates(164, Working);
+        DeskGaze();
         DeskAttention();
-        Console.WriteLine("通过：无聊、随机读写和办公提示，108000 拍 × 多轮，翻页 58 圈 / 打字 290 圈，伸腰撤物、走动与续做，24/60/144 Hz 与尾巴响应");
+        Console.WriteLine("通过：无聊、随机读写和办公提示，108000 拍 × 多轮，扫读翻页 58 圈 / 打字抬眼 290 圈，伸腰撤物、走动与续做，24/60/144 Hz 与尾巴响应");
         PauseDesk();
         LeaveDesk();
         DeskSpace();
@@ -173,6 +174,46 @@ static partial class Checks
             "没有跨过续做边界");
     }
 
+    private static void DeskGaze()
+    {
+        // 桌面只在横向偏移超过 ±.14 后切换眼片。扫过一行、回到行首都要能看出来。
+        var read = DeskTrial();
+        read.Until(f => f.Pose.Desk.Motion == Scan, 7200, "未开始扫读");
+        read.Steps(180);
+        for (int line = 0; line < 12; line++)
+        {
+            read.Steps(8);
+            read.Expect(read.State.Pose.Eyes.X > .14f, "未回到行首");
+            read.Steps(106);
+            var pose = read.State.Pose;
+            read.Expect(pose.Eyes.X < -.14f && pose.Head.X < 0 && pose.Head.X > pose.Eyes.X,
+                "未扫到行末或头随眼神整幅摆动");
+            read.Steps(16);
+        }
+        read.Steps(24);
+        read.Expect(read.State.Pose.Desk is { Motion: TurnPage, Tick: 24 } && read.State.Pose.Eyes.X < -.14f,
+            "夹页时没有看向页角");
+        read.Steps(28);
+        read.Expect(MathF.Abs(read.State.Pose.Eyes.X) < .14f && read.State.Pose.Eyes.Y < .32f, "目光未随书页抬起");
+        read.Steps(32);
+        read.Expect(read.State.Pose.Eyes.X > .14f && read.State.Pose.Eyes.Y > .5f, "目光未随书页落下");
+
+        var work = DeskTrial(hint: true);
+        work.Until(f => f.Pose.Desk.Motion == Review, 7200, "未开始看屏幕");
+        work.Steps(36);
+        var screen = work.State.Pose;
+        work.Expect(screen.Eyes.X > .45f && screen.Eyes.Y < .15f && screen.Head.X > .2f,
+            "停手后未抬头看向屏幕");
+        work.Send(Pointer.Down, work.Hand);
+        work.Steps(120, f => work.Expect(f.Pose.Desk == screen.Desk && f.Pose.Eyes.X > .45f,
+            "按住时仍按全局时钟转移目光"));
+        work.Send(Pointer.Cancel);
+        work.Steps(48);
+        var keys = work.State.Pose;
+        work.Expect(keys.Desk is { Motion: DeskMotion.Type, Tick: 0 } && MathF.Abs(keys.Eyes.X) < .14f &&
+            keys.Eyes.Y > .38f, "重新打字前未看回键盘");
+    }
+
     private static void DeskAttention()
     {
         foreach (bool hint in new[] { false, true })
@@ -181,8 +222,8 @@ static partial class Checks
             t.Until(f => f.Activity is Reading or Working, 7200, "没有出现桌前动作");
             t.Steps(120);
             var before = t.State;
-            t.Expect(before.Pose.Eyes.X > .2f && (hint ? before.Pose.Eyes.Y < .25f : before.Pose.Eyes.Y > .4f),
-                "未分别看向书和电脑");
+            t.Expect((hint ? MathF.Abs(before.Pose.Eyes.X) < .14f : before.Pose.Eyes.X > .2f) &&
+                before.Pose.Eyes.Y > .4f, "未分别看向书和键盘");
             t.Send(Pointer.Move, before.Feet - new Vector2(140, 165));
             t.Steps(100);
             var pose = t.State.Pose;
@@ -191,7 +232,10 @@ static partial class Checks
                 "留意指针时没有转移目光、勾尾，或打断了桌前动作");
             t.Send(Pointer.Leave);
             t.Steps(60);
-            t.Expect(!t.State.Pose.Attentive && t.State.Pose.Eyes.X > .2f && t.State.Plan == before.Plan,
+            var baseline = DeskTrial(hint: hint);
+            baseline.Steps((int)t.State.Step);
+            t.Expect(!t.State.Pose.Attentive && Vector2.Distance(t.State.Pose.Eyes, baseline.State.Pose.Eyes) < .001f &&
+                t.State.Plan == before.Plan && t.State.Pose.Desk == baseline.State.Pose.Desk,
                 "指针离开后未重新专注");
         }
     }

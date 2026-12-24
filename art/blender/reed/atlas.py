@@ -59,7 +59,7 @@ def _alpha(path, size):
         bpy.data.images.remove(image)
 
 
-def _boxes(alpha):
+def _boxes(alpha, waist_x):
     # Opaque even with closed eyes. Leave room for filtering and keep holes
     # between the two moving legs instead of claiming the whole rectangle.
     opaque = alpha >= .985
@@ -70,7 +70,7 @@ def _boxes(alpha):
         for x, end in runs.tolist():
             if end-x >= 17 and x < 300 and end > 132:
                 boxes.append([x+4, top, end-x-8, 20])
-    if not any(x <= 216 < x+w and y == 280 for x, y, w, _ in boxes):
+    if not any(x <= waist_x < x+w and y == 280 for x, y, w, _ in boxes):
         raise ValueError('腰部不透明命中断开')
     return boxes
 
@@ -92,7 +92,7 @@ def projection(scene):
     return screen
 
 
-def capture(stage, g, out, index, *, walking):
+def capture(stage, g, out, index, *, walking, waist_x=216):
     scene = stage.scene
     screen = projection(scene)
     body = _draw(scene, out / f'{index}.png')
@@ -122,7 +122,7 @@ def capture(stage, g, out, index, *, walking):
         [*screen(leg.anchor).round(5).tolist(), round(leg.lift, 4)]
         for leg in g.step.legs.values()]
     return dict(eye=[x, y], shoulders=shoulders.round(3).tolist(), tail=tail.round(3).tolist(),
-                soles=soles, boxes=_boxes(body))
+                soles=soles, boxes=_boxes(body, waist_x))
 
 
 def signature_for(model_hash, *inputs):
@@ -136,7 +136,7 @@ def signature_for(model_hash, *inputs):
 
 def _seal(folder, index, pose):
     digest = hashlib.sha256(json.dumps([index, pose], sort_keys=True).encode())
-    for name in _names(index):
+    for name in _names(index, pose):
         path = folder / name
         if path.is_symlink() or not path.is_file():
             raise ValueError(f'动作图不是常规文件：{path}')
@@ -145,8 +145,11 @@ def _seal(folder, index, pose):
     return digest.hexdigest()
 
 
-def _names(index):
-    return [f'{index}.png', *(f'{index}-{key}.png' for key in EYES)]
+def _names(index, pose=None):
+    names = [f'{index}.png', *(f'{index}-{key}.png' for key in EYES)]
+    if pose and pose.get('contact'):
+        names.append(f'{index}-contact.png')
+    return names
 
 
 def bake(stage, out, model_hash, lune, reuse):
@@ -186,7 +189,7 @@ def export(out, signature, reuse, clips, params, draw, *, layers=None, **metadat
         print(json.dumps(signature), file=f, flush=True)
         for i, args in enumerate(params):
             if i < len(poses):
-                for name in _names(i):
+                for name in _names(i, poses[i]):
                     shutil.copyfile(reuse / name, out / name)
             else:
                 print(f'姿态 {i+1}/{len(params)}：{args}', flush=True)

@@ -10,6 +10,7 @@ commands:
   build: [python3, art/blender/build.py, "<recipe>"]
   reed_sprites: [python3, art/blender/sprites.py]
   vesper_sprites: [python3, art/blender/vesper_sprites.py, "<part>"]
+  check_desk: [python3, art/blender/vesper_sprites.py, check-desk]
 desktop_sprites:
   source: art/blender/vesper_sprites.py
   projection: art/blender/vesper/desktop.py
@@ -19,13 +20,24 @@ desktop_sprites:
   dress_and_hair: art/blender/reed/drape.py
   sitting: art/blender/vesper/sitting.py
   point: art/blender/vesper/point.py
+  desk: art/blender/vesper/desk.py
+  desk_layout: art/blender/vesper/workbench.py
+  desk_rig: art/blender/vesper/study.py
+  reading: art/blender/vesper/reading.py
+  typing: art/blender/vesper/typing.py
+  stretch: art/blender/vesper/stretch.py
+  desk_checks: art/blender/vesper/desk_check.py
   geometry_checks: art/blender/reed/motion_check.py
   bake: art/blender/reed/atlas.py
-  inputs: [vesper-yueyue, vesper-chair, vesper-sit]
+  inputs: [vesper-yueyue, vesper-chair, vesper-sit, vesper-desk, vesper-book,
+           vesper-volume, vesper-keyboard, vesper-monitor, vesper-tower, vesper-mouse]
   expressions: [open, half, blink, left, right]
   ground: [216, 562]
-  poses: {travel: 459, rest: 90, gesture: 29}
-  samples: {Front: 1, TurnOut: 41, Lift: 13, Stride: 105, PlantLeft: 19, PlantRight: 19, TurnIn: 41, Align: 13, Summon: 33, Sit: 90}
+  poses: {travel: 459, rest: 90, gesture: 29, desk: 296}
+  # Packaged clip lengths include shared endpoints.
+  samples: {Front: 1, TurnOut: 41, Lift: 13, Stride: 105, PlantLeft: 19, PlantRight: 19,
+            TurnIn: 41, Align: 13, Summon: 33, Sit: 90, BookReach: 31, ComputerReach: 31,
+            TurnPage: 60, Type: 48, Review: 43, Stretch: 91}
 materials:
   library: art/blender/materials/recipe/__init__.py
   presets: art/blender/materials/design/presets.json

@@ -6,10 +6,14 @@ import subprocess
 import sys
 
 
+DESK = ('vesper-yueyue', 'vesper-chair', 'vesper-sit', 'vesper-desk', 'vesper-book',
+        'vesper-volume', 'vesper-keyboard', 'vesper-monitor', 'vesper-tower', 'vesper-mouse')
 INPUTS = {
     'travel': ('vesper-yueyue',),
     'rest': ('vesper-yueyue', 'vesper-chair', 'vesper-sit'),
     'gesture': ('vesper-yueyue',),
+    'check-desk': DESK,
+    'desk': DESK,
 }
 
 
@@ -21,6 +25,10 @@ def render(part, out, reuse, reuse_sit, *paths):
     from vesper import desktop
 
     inputs = dict(zip(INPUTS[part], map(Path, paths), strict=True))
+    if part == 'check-desk':
+        from vesper.desk_check import check
+        print(json.dumps(check(inputs)), flush=True)
+        return
     sources = {key: PINS[key] for key in inputs}
     sit = Path(reuse_sit) if reuse_sit else None
     # A resumed partial export must use the same set of carried-over keys.
@@ -29,6 +37,9 @@ def render(part, out, reuse, reuse_sit, *paths):
     layers = None
     if part == 'rest':
         clips, params, draw, layers = desktop.rest(inputs, Path(out), sit)
+    elif part == 'desk':
+        from vesper.desk import sprites
+        clips, params, draw, layers = sprites(inputs, Path(out))
     elif part == 'gesture':
         clips, params, draw = desktop.gesture(inputs, Path(out))
     else:
@@ -51,6 +62,12 @@ def main():
     args = parser.parse_args()
     inputs = {key: (args.inputs / (key+'.blend')).resolve() for key in INPUTS[args.part]}
     check_inputs(inputs)
+    cmd = background_command(args.blender, __file__)
+    if args.part == 'check-desk':
+        if args.out or args.reuse or args.reuse_sit:
+            parser.error('check-desk 只测量几何，不导出图层或复用历史输出')
+        subprocess.run([*cmd, args.part, '', '', '', *inputs.values()], check=True)
+        return
     out = (args.out or root / 'vesper-motion' / args.part).resolve()
     if out.exists() or not out.is_relative_to(root) or out.is_relative_to(args.inputs.resolve()):
         parser.error('请使用 local/output 下、输入目录以外的新目录')
@@ -69,7 +86,6 @@ def main():
             path = reuse_sit / name
             if not path.is_file() or path.is_symlink():
                 parser.error(f'复用顺裙需要常规文件：{path}')
-    cmd = background_command(args.blender, __file__)
     subprocess.run([*cmd, args.part, out, reuse or '', reuse_sit or '', *inputs.values()], check=True)
     print(f'本地桌宠动作：{out}')
 

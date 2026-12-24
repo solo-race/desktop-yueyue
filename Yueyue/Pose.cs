@@ -70,6 +70,28 @@ public sealed partial class Simulation
         unfold = new(rest.Clip, rest.Frame);
         var gesture = SampleDesk(action, tick);
         deskExit = gesture.Motion == DeskMotion.None ? null : new(action, gesture.Motion, gesture.Tick, 0);
+        if (deskExit != null) feet = Constrain(feet); // 缩窗也可能触发退手或落臂。
+    }
+
+    private static Unfold LowerArms(DeskExit exit)
+    {
+        // 外展途中先双脚着地落臂，余下拍数才逆放换脚。统一在这里采样，
+        // 否则沿地面放手时支撑脚会比画面提前切换。第 0 拍仍取原手势。
+        int elapsed = exit.Elapsed + 1;
+        if (elapsed == AlignFrames) return default;
+        int frame = exit.Tick / 2 + (exit.Motion == DeskMotion.Extend ? 0 : exit.Motion == DeskMotion.Hold ? 30 : 60);
+        int arc = Math.Min(30, Math.Min(frame, 90 - frame));
+        // 按指尖位移分段，肩肘转动最快时多留几拍，略过中间屏息。
+        ReadOnlySpan<int> lower = [0, 6, 9, 12, 14, 16, 18, 20, 23, 30];
+        int drop = 0;
+        while (lower[drop] < arc) drop++;
+        if (elapsed < drop)
+        {
+            int arm = lower[drop - elapsed];
+            return new(RestClip.Stretch, frame < 45 ? arm : 90 - arm);
+        }
+        int remaining = AlignFrames - drop;
+        return new(RestClip.Align, (AlignFrames * (AlignFrames - elapsed) + remaining / 2) / remaining);
     }
 
     private void TickPose()
@@ -77,6 +99,7 @@ public sealed partial class Simulation
         // 点触前原路收手，点触后顺势放下。最多 18 拍收手或伸腿、12 拍转正。
         unfold = unfold.Clip switch
         {
+            _ when deskExit is { Source: Stretching } stretch => LowerArms(stretch),
             RestClip.Summon when unfold.Frame is > 1 and < 19 => new(RestClip.Summon, unfold.Frame - 1),
             RestClip.Summon when unfold.Frame is >= 19 and < HandFrames - 1 => new(RestClip.Summon, unfold.Frame + 1),
             RestClip.Summon => new(RestClip.Align, AlignFrames),
@@ -88,7 +111,10 @@ public sealed partial class Simulation
             _ => default
         };
         if (deskExit is { } exit)
+        {
             deskExit = unfold == default ? null : exit with { Elapsed = exit.Elapsed + 1 };
+            if (activity == Held) feet = Constrain(drag.UnclampedFeet);
+        }
         displeasure = MathF.Max(0, displeasure - Dt / 12);
         Vector2 eyeOrigin = feet - new Vector2(0, Size * (.84f - .17f * Sit));
         // 同一停留点只触发一次。持握和落地中不计时。
@@ -101,17 +127,19 @@ public sealed partial class Simulation
 
         // 使用屏幕方向，不随角色翻面而镜像。
         var body = Body;
+        bool atDesk = body.Action is Reading or Working;
         Vector2 gaze = Attentive
             ? Vector2.Clamp((focus - eyeOrigin) / Size, -Vector2.One, Vector2.One)
             : activity == Looking ? new(.8f * MathF.Sin(Progress * MathF.Tau), -.2f)
             : activity == Turning && clip == TravelClip.TurnOut ? new(direction * .55f, 0)
             : body.Action == Summoning ? SpellGaze(body.Tick)
-            : body.Action == Reading ? new(.28f, .48f)
-            : body.Action == Working ? new(.45f, .16f)
+            : atDesk ? DeskGaze(SampleDesk(body.Action, body.Tick))
             : body.Action is Furnishing or Clearing ? new(.4f, .55f)
             : body.Action == Stretching ? new(0, -.38f)
             : new(facing * (activity == Walking ? .45f : .08f), 0);
         eyes = Vector2.Lerp(eyes, gaze, .45f);
+        // 桌前主要用眼睛扫读，头只轻轻跟随；留意指针时仍按原幅度转向。
+        if (atDesk && !Attentive) gaze.X *= .5f;
         head = Vector2.Lerp(head, gaze, .12f);
         TickTail();
     }
@@ -155,6 +183,34 @@ public sealed partial class Simulation
             PropCue.Back => new(-.5f, .7f * (1 - rest.Amount)),
             _ => default
         };
+    }
+
+    private static Vector2 DeskGaze(Desk gesture)
+    {
+        int t = gesture.Tick;
+        switch (gesture.Motion)
+        {
+            case DeskMotion.Scan:
+                // 画面右边是插画。先看画，再读标题和十一行正文，行末快速换行。
+                if (t < 180) return new(.26f, .45f);
+                int row = (t - 180) / 130;
+                int within = (t - 180) % 130;
+                float across = within <= 116 ? within / 116f : row == 11 ? 1 : (130 - within) / 14f;
+                return new(.21f - .46f * across, .42f + row * .012f);
+            case DeskMotion.TurnPage:
+                // 视线沿捏住的页角过脊再落回纸面，而非从新行开始。
+                float turn = Math.Clamp((t - 24) / 52f, 0, 1);
+                return new(-.25f + .51f * turn, .55f - .27f * MathF.Sin(turn * MathF.PI));
+            case DeskMotion.Type:
+                return new(.06f, .42f);
+            case DeskMotion.Review:
+                // 抬头前先看向右上方的屏幕，落手前回到键区。
+                float look = Math.Clamp(Math.Min(t, 80 - t) / 16f, 0, 1);
+                return new(.06f + .46f * look, .42f - .34f * look);
+            default:
+                float reach = (gesture.Motion == DeskMotion.Reach ? t : Hz - t) / (float)Hz;
+                return new(gesture.Item == DeskItem.Book ? .26f : .06f, .45f * reach);
+        }
     }
 
     // 按身体动作的整数拍采样，不把 Held 的进度或四舍五入的屈身量当作动画时钟。

@@ -4,19 +4,19 @@ import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
-import {Renderer, paintPet, replay} from './studio.js';
+import {Renderer, paintPet, replay, deskJourney, deskInput} from './studio.js';
 
 const [root, output, mode = 'motion'] = ARGV;
 const directory = output && Gio.File.new_for_path(output);
-if (!['motion', 'rest'].includes(mode) || !directory?.get_parent()?.equal(Gio.File.new_for_path('local/output')))
-    throw new Error('用法：gjs -m Desktop/tests/reel.js 扩展目录 local/output/新目录 [motion|rest]');
+if (!['motion', 'rest', 'desk'].includes(mode) || !directory?.get_parent()?.equal(Gio.File.new_for_path('local/output')))
+    throw new Error('用法：gjs -m Desktop/tests/reel.js 扩展目录 local/output/新目录 [motion|rest|desk]');
 const name = `Vesper-${mode}`;
 const renderer = new Renderer(`${root}/sprites`);
 const ticks = Array.from({length: 3800}, (_, i) => [[16667, 16667, 16666][i % 3]]);
 const area = {x: 0, y: 0, width: 720, height: 720};
-const frames = replay(root, area, ticks);
+const frames = mode === 'desk' ? [] : replay(root, area, ticks);
 const seated = frames.find(f => f.activity === 'Seated');
-if (!seated || seated.pose.rest.frame !== 90)
+if (mode !== 'desk' && seated?.pose.rest.frame !== 90)
     throw new Error('坐姿对照帧与行程不符');
 directory.make_directory(null);
 
@@ -62,7 +62,10 @@ function view(cr, frame, rect, x, y, scale, {ruler = false, night = false, floor
     cr.setSourceRGBA(...quiet, .56);
     cr.rectangle(left, floor, width, 1.5);
     if (ruler) {
-        for (let i = 0; i <= 72; i++) {
+        // 桌前回放用负原点工作区，跟拍时刻度仍固定在桌面上。
+        const start = mode === 'desk' ? Math.floor((frame.feet.x + (left - x) / scale) / 10) : 0;
+        const last = mode === 'desk' ? start + Math.ceil(width / (scale * 10)) : 72;
+        for (let i = start; i <= last; i++) {
             const col = x + (i * 10 - frame.feet.x) * scale;
             cr.rectangle(col, floor + 2, 1.5, i % 5 ? 7 : 18);
         }
@@ -253,7 +256,128 @@ function rest() {
         });
 }
 
-if (mode === 'rest') {
+// 两次按下分别落在夹页过脊和左手食指触键时。负拍从原行程引入，
+// 正拍使用带输入的独立回放，不能用原行程配上指针示意来代替拖放。
+function deskDrag(at, work) {
+    const start = work ? 70 : 1852;
+    const {step, feet, pose} = at(start);
+    const us = t => Math.ceil((step + t) * 1_000_000 / 60);
+    const inputs = Array.from({length: 174}, (_, i) => {
+        const dt = i ? us(i) - us(i - 1) : 0;
+        if (i > 104)
+            return [dt];
+        const t = Math.min(1, Math.max(0, (i - 42) / 52));
+        return [dt, i === 0 ? 'Down' : i === 104 ? 'Up' : 'Move',
+            feet.x - 11 + 40 * (1 - Math.cos(t * Math.PI)), feet.y - 128 - 19 * Math.sin(t * Math.PI * .7)];
+    });
+    const held = deskInput(root, work, at(start), inputs);
+    if (pose.desk.motion !== (work ? 'Type' : 'TurnPage') || held[40].activity !== 'Held' ||
+        held[40].pose.desk.tick !== pose.desk.tick || held[60].pose.deskExit?.motion !== pose.desk.motion ||
+        held[60].pose.desk.item !== 'None' || held.at(-1).activity !== 'Idle')
+        throw new Error('翻页、按键时的按住与拎起不符');
+    return t => t < 0 ? at(start + t) : held[t];
+}
+
+function deskSheet(read, work) {
+    const surface = new Cairo.ImageSurface(Cairo.Format.RGB24, 2360, 2340);
+    const cr = new Cairo.Context(surface);
+    cr.setSourceRGB(.95, .944, .96);
+    cr.paint();
+    text(cr, '月月   /   书页与键盘', 35, 18, 35);
+    text(cr, 'VESPER      ·      暗底 1×     /     亮底 2×     ·     各行程的模拟拍号', 1575, 34, 23, accent);
+    const keys = [
+        [read(-367), '指尖点触'], [work(-255), '编织桌面'], [read(-104), '顺裙'],
+        [work(107968), '撤手'], [read(108128), '起身'], [work(108640), '走动'],
+        [read(1824), '右手夹页'], [read(1852), '翻过书脊'], [read(1900), '落页松手'],
+        [work(70), '左手敲键'], [work(94), '右手接替'], [work(384), '抬眼看屏幕'],
+        [work(108315), '伸腰'], [read(108430), '收起桌子'], [read(109620), '再次阅读'],
+    ];
+    for (const [i, [f, label]] of keys.entries()) {
+        const small = i < 6;
+        const left = 34 + (small ? i * 382 : (i % 3) * 764);
+        const top = small ? 93 : 450 + Math.floor((i - 6) / 3) * 627;
+        const h = small ? 298 : 569;
+        view(cr, f, [left, top, small ? 373 : 755, h], left + (small ? 157 : 315),
+            top + h - (small ? 22 : 30), small ? 1 : 2, {night: small});
+        text(cr, String(f.step), left + 3, top + h + 9, 19, accent);
+        text(cr, label, left + 103, top + h + 5, 23);
+    }
+    cr.$dispose();
+    surface.writeToPNG(directory.get_child(`${name}.png`).get_path());
+    surface.finish();
+}
+
+function desk() {
+    const read = deskJourney(root, false);
+    const work = deskJourney(root, true);
+    if (read(-367).pose.rest.cue !== 'Tap' || work(-255).pose.desk.cue !== 'Top' ||
+        read(1800).pose.desk.motion !== 'TurnPage' || work(384).pose.desk.motion !== 'Review' ||
+        read(108568).pose.travel.clip !== 'Stride' || read(109620).plan.reason !== 'ResumeDesk' ||
+        work(109141).plan.reason !== 'Refreshed' || work(109359).plan.reason !== 'Wander')
+        throw new Error('自主桌前行程与审片镜头不符');
+    const grabs = [deskDrag(read, false), deskDrag(work, true)];
+    deskSheet(read, work);
+
+    // 两段自主选择从坐稳起对表。只有手部慢放和单独的抓放分支各自对准接触点。
+    const cuts = [[1, -480, 960, 1], [2, 1740, 240, 1], [3, -12, 150, 2],
+        [4, 107820, 1920, 1], [5, -66, 240, 1]];
+    const action = {Aligning: '就位', Summoning: '召椅', Furnishing: '编织桌具', SittingDown: '顺裙落座',
+        StandingUp: '起身', Stretching: '伸懒腰', Clearing: '撤物', Departing: '转回', Turning: '转身',
+        Walking: '走动', Looking: '张望', Idle: '停留', Falling: '松手', Landing: '落地'};
+    const motion = {Reach: '伸手', Scan: '扫读', TurnPage: '翻页', Type: '交替敲键', Review: '看屏幕',
+        Release: '收手', Extend: '举臂', Hold: '舒展', Relax: '落臂'};
+    const white = [.98, .96, 1];
+    const gold = [1, .845, .72];
+    function caption(f, close) {
+        const d = f.pose.desk;
+        if (f.activity === 'Held')
+            return d.item === 'None' ? '拎起' : '按住';
+        if (close && d.motion === 'Type')
+            return ['左食指   F', '右食指   J', '左中指   D', '右中指   K'][Math.floor(d.tick / 24) % 4];
+        if (close && d.motion === 'TurnPage')
+            return d.tick < 24 ? '探向页角' : d.tick < 40 ? '夹起书页' : d.tick < 66 ? '越过书脊'
+                : d.tick < 96 ? '落页' : '松手复位';
+        return motion[d.motion] ?? action[f.activity];
+    }
+    movie(cuts, (cr, t, section) => {
+        const close = section === 3;
+        const drag = section === 5;
+        const sec = Math.abs(Math.floor(t / 60));
+        const two = n => String(n).padStart(2, '0');
+        const clock = `${t < 0 ? '−' : ''}${two(Math.floor(sec / 60))}:${two(sec % 60)}`;
+        for (const [i, at] of [read, work].entries()) {
+            const f = drag ? grabs[i](t) : at(close ? t + (i ? 60 : 1800) : t);
+            const after = t < 108000 ? '跳至 29:57' : t < 108486 ? '半小时后'
+                : f.plan.reason === 'MovementBreak' ? '活动休息' : i ? '重新选择' : '继续阅读';
+            const chapter = ['就位与使用', '跳至 00:29', '手部慢放', after, '交互对照'][section - 1];
+            const dx = drag ? f.feet.x - grabs[i](0).feet.x : 0;
+            const dy = drag ? f.feet.y - grabs[i](0).feet.y : 0;
+            const left = i * 800;
+            // 上栏双倍全身或裁切特写，下栏始终保留 240 逻辑像素的实尺对照。
+            if (close) {
+                view(cr, f, [left, 0, 800, 600], left + 364, 1120, 8);
+            } else {
+                view(cr, f, [left, 0, 800, 600], left + 348 + dx * 2, 574 + dy * 2, 2,
+                    {floor: 574, ruler: f.activity === 'Walking'});
+                text(cr, i ? '办公行程    /    2×' : '阅读行程    /    2×', left + 34, 25, 26);
+                text(cr, drag ? '抓放' : clock, left + 647, 27, 25, accent);
+            }
+            view(cr, f, [left, 600, 800, 300], left + 374 + dx, 884 + dy, 1,
+                {night: true, floor: 884});
+            text(cr, `0${section}    ${chapter}`, left + 30, 638, 23, gold);
+            text(cr, caption(f, close), left + 30, 678, 28, white);
+            text(cr, '桌面    /    1×', left + 625, 640, 22, white);
+            text(cr, close ? '半速' : '原速', left + 625, 685, 22, gold);
+        }
+        cr.setSourceRGB(.95, .944, .96);
+        cr.rectangle(798, 0, 4, H);
+        cr.fill();
+    });
+}
+
+if (mode === 'desk') {
+    desk();
+} else if (mode === 'rest') {
     rest();
 } else {
     // 固定剪辑点。如果行程已改，不能把别的动作标成这一组镜头。

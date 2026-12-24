@@ -44,9 +44,10 @@ public enum Contact { None, Left, Right, Both }
 public enum TravelClip { Front, TurnOut, Lift, Stride, PlantLeft, PlantRight, TurnIn }
 public readonly record struct Travel(TravelClip Clip, int Direction, float Phase);
 
-// Frame 是动作原帧号（Align 为 0..12，Summon 为 0..32，Sit 为 1..90）。
+// Frame 是动作原帧号（Align 为 0..12，Summon 为 0..32，Sit 为 1..90；
+// Stretch 只用于 Unfold，落臂时取伸腰片 0..90）。
 // Tick 为身体动作已走的拍数；Cue/Amount 为当前道具事件及其进度，不必逐帧接收。
-public enum RestClip { None, Align, Summon, Sit }
+public enum RestClip { None, Align, Summon, Sit, Stretch }
 public enum PropCue { None, Raise, Gather, Hover, Tap, Fly, Legs, Seat, Back, Glow, Ready, Dismiss }
 public readonly record struct Rest(RestClip Clip, int Frame, int Tick, PropCue Cue, float Amount);
 // 离椅后的短暂伸展只采样身体，不携带道具或动画事件。

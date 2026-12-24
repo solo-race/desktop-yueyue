@@ -12,7 +12,7 @@ public sealed partial class Simulation
 
     private bool DeskPlan => plan.Intent is Intent.Read or Intent.Work;
     private bool ChairPlan => plan.Intent == Intent.Rest || DeskPlan;
-    private bool DeskFits => desk.Width >= (SeatLeft + SeatRight) * Size && desk.Height >= Size;
+    private bool DeskFits => desk.Width >= (SeatLeft + DeskRight) * Size && desk.Height >= Size;
 
     private bool CanFocus => DeskFits && !Attentive && displeasure == 0 && fatigue < .8f;
 

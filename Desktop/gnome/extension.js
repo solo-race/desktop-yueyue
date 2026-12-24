@@ -10,7 +10,10 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {FramePipe} from './pipe.js';
-import {Renderer, WIDTH, HEIGHT, paintBehind} from './render.js';
+import {Renderer, WIDTH, HEIGHT, paintBehind, paintFront} from './render.js';
+
+// 俯视时桌脚低于鞋底，模拟落脚线往上提，裁切仍用完整工作区。
+const BELOW_FEET = 12;
 
 function sprite() {
     const actor = new Clutter.Actor({visible: false, reactive: false,
@@ -54,21 +57,29 @@ class YueyuePet extends St.Widget {
         this._renderer = renderer;
         this._input = input;
         this._pressed = false;
-        this._behind = new St.DrawingArea({width: WIDTH, height: HEIGHT, reactive: false});
+        const drawing = paint => {
+            const layer = new St.DrawingArea({width: WIDTH, height: HEIGHT, reactive: false});
+            layer.connect('repaint', actor => {
+                const cr = actor.get_context();
+                try {
+                    if (this._image)
+                        paint(cr, this.frame, this._image);
+                } finally {
+                    cr.$dispose();
+                }
+            });
+            return layer;
+        };
+        this._behind = drawing(paintBehind);
+        this._front = drawing(paintFront);
         this._chair = sprite();
         this._body = sprite();
+        this._desk = sprite();
         this.add_child(this._chair);
         this.add_child(this._behind);
         this.add_child(this._body);
-        this._behind.connect('repaint', actor => {
-            const cr = actor.get_context();
-            try {
-                if (this._image)
-                    paintBehind(cr, this.frame, this._image);
-            } finally {
-                cr.$dispose();
-            }
-        });
+        this.add_child(this._desk);
+        this.add_child(this._front);
         this.connect('destroy', () => {
             this._renderer = this._image = null;
         });
@@ -116,12 +127,16 @@ class YueyuePet extends St.Widget {
         const image = this._renderer.prepare(frame);
         displaySprite(this._chair, image.chair, this._image?.chair);
         displaySprite(this._body, image, this._image);
+        displaySprite(this._desk, image.desk?.layer, this._image?.desk?.layer);
         this._image = image;
         this.frame = frame;
         this.set_position(image.left, image.top);
         this.set_clip(area.x - image.left, area.y - image.top, area.width, area.height);
         this.show();
         this._behind.queue_repaint();
+        this._front.visible = !!image.desk && image.desk.cue !== 'Ready';
+        if (this._front.visible)
+            this._front.queue_repaint();
     }
 
     vfunc_pick(context) {
@@ -182,7 +197,7 @@ export default class YueyueExtension extends Extension {
         }
         const {x, y, width, height} = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
         // 左侧留出发梢，右侧留出点触弧线，并容得下贴边时向内迈的一步。
-        if (width < 264 || height < 264) {
+        if (width < 264 || height < 264 + BELOW_FEET) {
             this._pause();
             return;
         }
@@ -194,6 +209,7 @@ export default class YueyueExtension extends Extension {
             this._pause();
         }
         this._area = {x, y, width, height};
+        const ground = {x, y, width, height: height - BELOW_FEET};
         try {
             this._pipe ??= new FramePipe(`${this.path}/bin/Desktop.dll`,
                 frame => this._pet.display(frame, this._area), error => this._failed(error),
@@ -203,10 +219,10 @@ export default class YueyueExtension extends Extension {
             return;
         }
         this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 33, () => {
-            this._pipe.tick(this._area);
+            this._pipe.tick(ground);
             return GLib.SOURCE_CONTINUE;
         });
-        this._pipe.tick(this._area);
+        this._pipe.tick(ground);
     }
 
     _failed(error) {

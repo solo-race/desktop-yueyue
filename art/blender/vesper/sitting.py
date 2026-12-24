@@ -55,11 +55,11 @@ class Seated(Gesture):
         wrist, axis, thumb = gather.palm(self.phase, s)
         return wrist+self.step.shift, axis, thumb
 
-    def _reach(self, s):
+    def _reach(self, s, palm=None, pole=None):
         h = np.array([190.5*s, 27.9, 1307.2])
         e = np.array([290.3*s, 17.8, 1128.5])
         w = np.array([379.3*s, -57.2, 964.])
-        wrist, axis, thumb = self._palm(s)
+        wrist, axis, thumb = self._palm(s) if palm is None else palm
         # Intersect reach spheres in the plane of the elbow pole. Take
         # the answer back to the original rib cage for Gesture.arm().
         v = (wrist-self.chest(h)) @ self.ribs
@@ -68,8 +68,9 @@ class Seated(Gesture):
         # The elbow starts its arc before the palm loads and relaxes
         # after the fingers release, not on the pressure clock.
         open_out = ease(.05, .215, self.phase)*ease(.93, .705, self.phase)
-        pole = np.array([s*(.98+.47*open_out), .5+.79*back*open_out,
-                         -1.+1.56*ease(.43, .65, self.phase)*open_out])
+        if pole is None:
+            pole = np.array([s*(.98+.47*open_out), .5+.79*back*open_out,
+                             -1.+1.56*ease(.43, .65, self.phase)*open_out])
         a = ((e-h)@(e-h) - (w-e)@(w-e) + v@v)/(2*np.linalg.norm(v))
         upper = a*u + sqrt((e-h)@(e-h) - a*a)*_unit(pole-(pole@u)*u)
         self.frames[s] = wrist, _basis(axis, thumb)*[1, 1, s]
@@ -205,12 +206,18 @@ class Seated(Gesture):
 
 
 def pose(stage, activity, phase=1.):
-    stage.lining.hide_render = True
-    stage.cut.show_render = False
     g = Seated(stage.soles, activity, phase)
     if g.load or hasattr(stage, 'knuckles'):
         # Relax the fingers more slowly than the cloth springs back.
         gather.fingers(stage, HAND, ease(.12, .215, phase)*ease(.94, .745, phase))
+    apply(stage, g)
+
+
+def apply(stage, g):
+    """Use the same neck, leg, cloth and cuff warps on both sides of Sit:90."""
+    stage.lining.hide_render = True
+    stage.cut.show_render = False
+    phase = g.phase
     stage._look(g)
     expression(stage.scene, ease(.665, .715, phase)*ease(.78, .725, phase))
     for ob, (mesh, p) in stage.parts.items():

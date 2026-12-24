@@ -19,6 +19,8 @@ PARTS = {
     "travel": (459, ("vesper-yueyue",)),
     "rest": (90, ("vesper-yueyue", "vesper-chair", "vesper-sit")),
     "gesture": (29, ("vesper-yueyue",)),
+    "desk": (296, ("vesper-yueyue", "vesper-chair", "vesper-sit", "vesper-desk", "vesper-book",
+                   "vesper-volume", "vesper-keyboard", "vesper-monitor", "vesper-tower", "vesper-mouse")),
 }
 
 
@@ -26,6 +28,12 @@ def regular(path):
     if not path.is_file() or path.is_symlink():
         raise ValueError(f"需要常规文件：{path}")
     return path
+
+
+def verify_layer(path, expected):
+    with regular(path).open("rb") as layer:
+        if hashlib.file_digest(layer, "sha256").hexdigest() != expected:
+            raise ValueError(f"图层与导出记录不符：{path}")
 
 
 def verify(sprites):
@@ -50,30 +58,43 @@ def verify(sprites):
                 raise ValueError("起坐片段不符")
             if set(manifest["chair"]) != {"sha256", "legs", "seat", "back", "crown"}:
                 raise ValueError("椅子投影字段不符")
-            with regular(folder / "chair.png").open("rb") as chair:
-                if hashlib.file_digest(chair, "sha256").hexdigest() != manifest["chair"]["sha256"]:
-                    raise ValueError("椅子与导出记录不符")
+            verify_layer(folder / "chair.png", manifest["chair"]["sha256"])
+        elif name == "desk":
+            fields.add("desk")
+            if set(clips) != {"BookReach", "ComputerReach", "TurnPage", "Type", "Review", "Stretch"}:
+                raise ValueError("桌前片段不符")
+            desk = manifest["desk"]
+            if (set(desk) != {"sha256", "slide", "legs", "rail", "top", "book", "computer"}
+                    or set(desk["sha256"]) != {"Desk", "Book", "Computer"}):
+                raise ValueError("桌具投影字段不符")
+            for plate, digest in desk["sha256"].items():
+                verify_layer(folder / f"{plate}.png", digest)
         elif set(clips) != {"Summon"}:
             raise ValueError("点触片段不符")
         if set(manifest) != fields or len(manifest["poses"]) != count:
             raise ValueError(f"{name} 需要 {count} 组完整动作")
-        verify_poses(folder, manifest["poses"], gesture=name == "gesture")
+        verify_poses(folder, manifest["poses"])
 
 
-def verify_poses(sprites, poses, *, gesture=False):
-    # Check all five images and the coordinates together; a stray frame from
-    # another take must not make it into a complete, but mismatched, sequence.
+def verify_poses(sprites, poses):
+    # Same order as reed.atlas._seal: body, four eyes, then the contact patch
+    # when the hands and desk can overlap.
     fields = {"eye", "shoulders", "tail", "soles", "boxes"}
-    if gesture:
+    if sprites.name == "gesture":
         fields.add("tip")
+    if sprites.name == "desk":
+        fields.add("contact")
     with regular(sprites / "progress.jsonl").open(encoding="utf-8") as f:
         json.loads(f.readline())  # The recipe fingerprint is for Blender reuse only.
         for i, pose in enumerate(poses):
             record, seal = json.loads(f.readline())
-            if set(pose) != fields:
+            if set(pose) != fields or ("contact" in fields and not isinstance(pose["contact"], bool)):
                 raise ValueError(f"第 {i} 组动作坐标字段不符")
             digest = hashlib.sha256(json.dumps([i, pose], sort_keys=True).encode())
-            for suffix in ("", "-half", "-blink", "-left", "-right"):
+            suffixes = ["", "-half", "-blink", "-left", "-right"]
+            if pose.get("contact"):
+                suffixes.append("-contact")
+            for suffix in suffixes:
                 path = regular(sprites / f"{i}{suffix}.png")
                 with path.open("rb") as image:
                     digest.update(hashlib.file_digest(image, "sha256").digest())
@@ -85,7 +106,8 @@ def verify_poses(sprites, poses, *, gesture=False):
 
 def main():
     parser = argparse.ArgumentParser(description="构建本地月月 GNOME Shell 扩展，不安装或更改桌面设置。")
-    parser.add_argument("--sprites", type=Path, default=OUTPUT / "vesper-motion", help="含 travel、rest 和 gesture 的完整导出目录")
+    parser.add_argument("--sprites", type=Path, default=OUTPUT / "vesper-motion",
+                        help="含 travel、rest、gesture 和 desk 的完整导出目录")
     parser.add_argument("--out", type=Path, default=OUTPUT / "ubuntu-motion", help="local/output 下的新目录")
     parser.add_argument("--unpacked", action="store_true", help="直接生成扩展目录，不创建 ZIP")
     args = parser.parse_args()

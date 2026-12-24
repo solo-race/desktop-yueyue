@@ -10,7 +10,7 @@ const mix = (a, b, t) => a + (b - a) * t;
 const clamp = t => Math.max(0, Math.min(1, t));
 
 // 织桌接着用同一枚 Token、丝线和余光。
-export {token, thread, spark, light, mix, GOLD, SILVER, WINE};
+export {token, thread, spark, light, mix, reveal, GOLD, SILVER};
 
 function spark(cr, x, y, r, color, alpha = 1) {
     cr.moveTo(x, y - r);

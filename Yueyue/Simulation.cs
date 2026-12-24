@@ -106,11 +106,19 @@ public sealed partial class Simulation
 
     private bool OnFloor => feet.Y == desk.Floor;
     private float Margin => MathF.Min(Size * .24f, desk.Width / 2);
-    private float MinX => desk.Left + Margin;
-    private float MaxX => MathF.Max(MinX, desk.Left + (desk.Width - Margin));
+    // 退手时长发向左展开近 .40 身高，伸腰时手臂向右约 .405。随原片
+    // 收紧轮廓再释放余量；边界跟着动作拍而不是鼠标事件频率变化。
+    private bool LeavingSeat => deskExit is { Source: Reading or Working };
+    private float ExitRoom(int end, int span) => deskExit is { } exit
+        ? Math.Clamp((end - exit.Elapsed) / (float)span, 0, 1) : 0;
+    private float MinX => desk.Left + (LeavingSeat
+        ? MathF.Min(Margin + Size * .16f * ExitRoom(15, 7), desk.Width / 2) : Margin);
+    private float MaxX => MathF.Max(MinX, desk.Left + (desk.Width - Margin -
+        Size * (LeavingSeat ? .03f * ExitRoom(25, 3) : .18f * ExitRoom(10, 5))));
+    private float MinY => MathF.Min(desk.Top + Size * (1 + .10f * ExitRoom(LeavingSeat ? 30 : 12, 3)), desk.Floor);
     private Vector2 Constrain(Vector2 p) => new(
         Math.Clamp(p.X, MinX, MaxX),
-        Math.Clamp(p.Y, MathF.Min(desk.Top + Size, desk.Floor), desk.Floor));
+        Math.Clamp(p.Y, MinY, desk.Floor));
 
     public bool HitTest(Vector2 position)
     {

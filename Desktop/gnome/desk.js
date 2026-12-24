@@ -1,201 +1,216 @@
 import Cairo from 'cairo';
-import {token, thread, spark, light, mix, GOLD, SILVER, WINE} from './spell.js';
+import {token, thread, spark, light, mix, reveal, GOLD, SILVER} from './spell.js';
 
-// 桌具是斜侧机位的测试占位，不替代正式的模型和手部接触。全程用脚下原点。
-const INK = [.13, .07, .13];
-const WOOD = [.29, .13, .11];
-const BRASS = [.81, .54, .31];
-const PAPER = [1, .94, .83];
-const MINT = [.54, .96, .93];
 const TAU = 2 * Math.PI;
+// 离座按原顺裙的一基帧号，79–90 同姿。指尖转得快的地方多留几拍。
+const RISE = [79, 55, 52, 41, 35, 27, 19, 15, 1];
 
-function fill(cr, color, edge = INK, width = 4) {
-    cr.setSourceRGB(...color);
-    cr.fillPreserve();
-    cr.setSourceRGB(...edge);
-    cr.setLineWidth(width);
-    cr.stroke();
+function reachFrame(motion, n) {
+    return motion === 'Reach' ? n : motion === 'Release' ? 30 - n : 30;
 }
 
-function line(cr, color, width, x, y, u, v) {
-    cr.moveTo(x, y);
-    cr.lineTo(u, v);
-    cr.setSourceRGB(...color);
-    cr.setLineWidth(width);
-    cr.stroke();
+// 从姿态接口取局部 60 Hz 拍，不能用边界可能被跳过的 activity 或宿主时间。
+// 两种伸手片都以 Sit:90 开始，以各自循环的第一个姿势结束。
+export function deskPose(clips, {desk, deskExit}) {
+    const {motion, tick, source, elapsed} = deskExit ?? desk;
+    if (motion === 'None')
+        return null;
+    const n = Math.floor(tick / 2);
+    if (motion === 'Extend' || motion === 'Hold' || motion === 'Relax') {
+        // 脱离首拍之后用模拟和支撑脚对齐的 unfold 落臂、换脚。
+        if (elapsed)
+            return null;
+        return clips.Stretch[n + (motion === 'Hold' ? 30 : motion === 'Relax' ? 60 : 0)];
+    }
+
+    const book = deskExit ? source === 'Reading' : desk.item === 'Book';
+    const reach = book ? clips.BookReach : clips.ComputerReach;
+    const hand = reachFrame(motion, n);
+    if (!elapsed) {
+        if (motion === 'TurnPage' || motion === 'Review')
+            return clips[motion][n];
+        if (motion === 'Type')
+            return clips.Type[n % 48];
+        return reach[hand]; // Scan、Reach、Release
+    }
+
+    // 脱离第 0 拍仍是上面的原姿。随后只用身体片，纸页、按键和召唤不重放。
+    // 过脊、抬头时先就近收回到循环接缝，再反向收手，18 拍接回原换脚片。
+    if (elapsed >= 18)
+        return null;
+    let close = 0;
+    if (motion === 'TurnPage' && n) {
+        // 跨过书脊的手不直接跳回书角，经夹页或松指姿再回到扶书姿。
+        const path = n < 30 ? [25, 21].filter(i => i < n) : [53, 56].filter(i => i > n);
+        close = path.length + 1;
+        if (elapsed < close)
+            return clips.TurnPage[path[elapsed - 1]];
+    } else if (motion === 'Review') {
+        close = Math.ceil(Math.min(n, 42 - n) / 10);
+        if (elapsed < close)
+            return clips.Review[Math.round(mix(n, n < 21 ? 0 : 42, elapsed / close))];
+    }
+    const arms = Math.ceil(4 * hand / 30);
+    const lap = close + arms;
+    if (arms && elapsed <= lap)
+        return reach[Math.round(hand * (lap - elapsed) / arms)];
+    const u = (RISE.length - 1) * (elapsed - lap) / (18 - lap);
+    const i = Math.floor(u);
+    const sit = Math.round(mix(RISE[i], RISE[i + 1], u - i));
+    return clips.Sit[sit - 1];
 }
 
-function book(cr, {motion, tick}) {
-    cr.moveTo(285, 317);
-    cr.lineTo(350, 328);
-    cr.lineTo(415, 317);
-    cr.lineTo(405, 380);
-    cr.lineTo(350, 386);
-    cr.lineTo(295, 380);
-    cr.closePath();
-    fill(cr, WINE);
-    for (const side of [-1, 1]) {
-        cr.moveTo(350, 326);
-        cr.relCurveTo(16 * side, -12, 37 * side, -13, 58 * side, -13);
-        cr.lineTo(350 + 49 * side, 371);
-        cr.relCurveTo(-18 * side, 0, -38 * side, 1, -49 * side, 9);
-        cr.closePath();
-        fill(cr, PAPER, WOOD, 3);
-        for (let i = 0; i < 4; i++)
-            line(cr, [.62, .42, .4], 3, 350 + side * 10, 337 + 9 * i,
-                350 + side * (i === 3 ? 30 : 42), 330 + 9 * i);
-    }
-    line(cr, WINE, 5, 383, 315, 380, 342);
-    // 夹页到落页之间才提示过脊，不在这里翻动纸张或手腕。
-    if (motion === 'TurnPage' && tick >= 24 && tick < 84) {
-        const t = (tick - 24) / 60;
-        const x = mix(400, 300, t);
-        const a = Math.sin(Math.PI * t);
-        light(cr, x, 342, 31, a);
-        cr.moveTo(x, 369);
-        cr.curveTo(x + 5, 353, x + 10, 325, x, 313 - 12 * a);
-        thread(cr, a);
-        spark(cr, x, 313 - 12 * a, 10, GOLD, a);
-    }
-}
-
-function computer(cr, {motion, tick}) {
-    line(cr, INK, 13, 367, 346, 369, 369);
-    line(cr, INK, 10, 344, 370, 398, 370);
-    cr.rectangle(309, 265, 112, 87);
-    fill(cr, [.26, .21, .32]);
-    cr.rectangle(315, 271, 100, 73);
-    fill(cr, [.11, .19, .27], SILVER, 2);
-    // 固定色条，不取任何真实屏幕或键盘内容。
-    for (let i = 0; i < 5; i++) {
-        const x = i % 3 === 0 ? 325 : 336;
-        line(cr, i % 3 === 0 ? GOLD : MINT, 4, x, 284 + 11 * i, x + 34 + (i % 2) * 21, 284 + 11 * i);
-    }
-    if (motion === 'Review')
-        spark(cr, 399, 329, 11, SILVER, Math.sin(Math.PI * tick / 84));
-    cr.rectangle(280, 368, 99, 18);
-    fill(cr, INK);
-    for (let row = 0; row < 2; row++) {
-        for (let i = 0; i < 7; i++) {
-            const x = 288 + 13 * i;
-            const y = 373 + row * 8;
-            line(cr, SILVER, 4, x, y, x + 6, y);
-        }
-    }
-    cr.arc(401, 380, 9, 0, TAU);
-    fill(cr, SILVER);
-    if (motion === 'Type') {
-        const key = Math.floor(tick / 24);
-        const x = 291 + (key * 3 % 7) * 13;
-        const y = 373 + key % 2 * 8;
-        const a = Math.max(0, 1 - Math.abs(tick % 24 - 8) / 8);
-        light(cr, x, y, 17, a);
-        spark(cr, x, y, 8, GOLD, a);
-    }
-}
-
-function relay(cr, [x, y], t) {
-    // 取三次曲线的前 t 段，引线和 Token 始终同点。
-    const segment = (a, b, c, d) => {
-        const p = mix(a, b, t);
-        const q = mix(b, c, t);
-        const r = mix(p, q, t);
-        return [p, r, mix(r, mix(q, mix(c, d, t), t), t)];
+// 和实模相同的两段让位：顺裙时避开裙撑，抬腕后才把桌沿收到身前。
+function retreat({clip, frame}, {motion, tick}) {
+    if (clip !== 'Sit')
+        return 1;
+    const ease = (a, b, x) => {
+        const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+        return t * t * (3 - 2 * t);
     };
-    const [a, b, u] = segment(x, 345, 433, 408);
-    const [c, d, v] = segment(y, 85, 255, 549);
+    const hand = motion === 'None' ? 0 : 2 * reachFrame(motion, Math.floor(tick / 2));
+    return .7 * ease(76, 40, frame) + .3 * ease(36, 20, hand);
+}
+
+function contact({crop: [x, y, w]}, plate, patch, {motion, tick}) {
+    // 完整身体在后。替换前景对应的 RGBA（包括透明处），再由宿主一起缩放；
+    // 否则静止的纸面和键帽仍然会挡住指腹。
+    const pixels = plate.get_data();
+    const src = patch.get_data();
+    // 36 拍桌沿停下，指尖尚未碰到物品。先让投影随手腕落下，
+    // 50 拍起完整替换，早于第一处手指遮挡。收手时同路返回。
+    const weight = Math.min(1, (reachFrame(motion, Math.floor(tick / 2)) - 17) / 8);
+    for (let row = 0; row < 80; row++) {
+        const i = row * 208 * 4;
+        const dst = ((304 - y + row) * w + 96 - x) * 4;
+        const line = src.subarray(i, i + 208 * 4);
+        if (weight === 1)
+            pixels.set(line, dst);
+        else
+            blend(pixels.subarray(dst, dst + line.length), line, weight);
+    }
+    return pixels;
+}
+
+// 两张片含同一张桌。按预乘透明度混合，不叠画两遍桌脚或接触阴影。
+function blend(pixels, other, t) {
+    for (let i = 0; i < pixels.length; i += 4) {
+        const a = pixels[i + 3] * (1 - t);
+        const b = other[i + 3] * t;
+        if (!a && !b)
+            continue;
+        for (let j = i; j < i + 3; j++)
+            pixels[j] = Math.round((a * pixels[j] + b * other[j]) / (a + b));
+        pixels[i + 3] = Math.round(a + b);
+    }
+    return pixels;
+}
+
+export function furniture(atlas, {desk, rest}, patch, origin, previous) {
+    const {item, cue, amount} = desk;
+    if (item === 'None')
+        return null;
+    const model = atlas.desk;
+    const away = retreat(rest, desk);
+    const dx = away * model.slide[0];
+    const dy = away * model.slide[1];
+    const result = {...desk, ...origin, dx, dy, model, crown: atlas.chair.crown};
+    if (cue === 'Relay')
+        return result;
+
+    const [cx, cy, width, height] = model.crop;
+    const {x, y, scale} = origin;
+    const rail = model.rail[0][1];
+    const edge = cue === 'Legs' ? mix(model.legs[0][1] + 16, rail, amount)
+        : cue === 'Top' ? mix(rail, model.top[1] - 30, amount) : null;
+    let pixels;
+    if (previous?.item === item && previous.cue === cue && previous.amount === amount &&
+        previous.patch === patch) {
+        pixels = previous.layer.pixels;
+    } else if (edge !== null) {
+        pixels = reveal({pixels: model.Desk, crop: model.crop}, edge);
+    } else if (cue === 'Item') {
+        pixels = amount === 0 ? model.Desk : amount === 1 ? model[item]
+            : blend(model.Desk.get_data(), model[item].get_data(), amount);
+    } else {
+        pixels = patch ? contact(model, model[item], patch, desk) : model[item];
+    }
+    result.edge = edge;
+    result.patch = patch;
+    result.layer = {x: x + (dx + cx) * scale, y: y + (dy + cy) * scale,
+        sx: scale, sy: scale, width, height, pixels};
+    return result;
+}
+
+function relay(cr, [x, y], [u, v], t) {
+    // 从椅冠绕过脸侧，经裙摆下缘落到右后脚。引线和 Token 共用一条曲线。
+    const at = f => {
+        const s = 1 - f;
+        return [s ** 3 * x + 3 * s * f * (s * 65 + f * 552) + f ** 3 * u,
+            s ** 3 * y + 3 * s * f * (s * 425 + f * 440) + f ** 3 * v];
+    };
     cr.moveTo(x, y);
-    cr.curveTo(a, c, b, d, u, v);
+    for (let i = 1; i <= 24; i++)
+        cr.lineTo(...at(t * i / 24));
     thread(cr, Math.sin(Math.PI * t));
     spark(cr, x, y, 12, GOLD, Math.sin(Math.PI * t));
-    token(cr, [u, v], .57 * Math.min(1, 4 * t), t * TAU);
+    token(cr, at(t), .55 * Math.min(1, 4 * t), t * TAU);
 }
 
-function table(cr, {cue, amount: t}) {
-    // 桌脚向上、桌板从右向左。撤物时同一进度反向采样。
-    const y = cue === 'Legs' ? mix(549, 393, t) : 393;
-    for (const x of [303, 408]) {
-        cr.moveTo(x - 4, 550);
-        cr.lineTo(x - 8, y);
-        cr.lineTo(x + 8, y);
-        cr.lineTo(x + 4, 550);
-        cr.closePath();
-        fill(cr, WOOD);
-        line(cr, INK, 8, x - 4, 550, x + 4, 550);
-        line(cr, BRASS, 3, x - 4, 547, x + 4, 547);
-        if (y < 413)
-            line(cr, BRASS, 3, x - 7, 413, x + 7, 413);
-        if (cue === 'Legs') {
-            for (let v = 549; v >= y; v -= 3)
-                cr.lineTo(x + 8 * Math.sin((549 - v) / 8), v);
-            thread(cr, .8);
-            spark(cr, x, y, 9, SILVER);
-        }
-    }
-    if (cue === 'Legs') {
-        token(cr, [408, y], .57, t * TAU);
-        return;
-    }
-    const left = cue === 'Top' ? mix(430, 253, t) : 253;
-    cr.rectangle(left, 368, 430 - left, 34);
-    fill(cr, WOOD);
-    line(cr, BRASS, 3, left, 392, 430, 392);
-    if (left < 345)
-        spark(cr, 355, 392, 9, GOLD);
-    if (cue === 'Top') {
-        for (let x = left; x <= 430; x += 3)
-            cr.lineTo(x, 383 + 9 * Math.sin((x - left) / 9));
-        thread(cr, .8);
-        token(cr, [mix(408, 350, t), 390 - 15 * Math.sin(Math.PI * t)], .57, t * TAU);
-    }
-}
-
+// 前景只接力编织和回收。坐稳后不画虚拟键光、纸页或伸腰标记。
 export function drawDesk(cr, desk) {
-    const {cue, amount: t, motion, tick} = desk;
+    if (!desk || desk.cue === 'Ready')
+        return;
+    const {cue, amount: t, model, edge, dx, dy} = desk;
+    const {legs, rail, top: [x, y]} = model;
     cr.save();
     cr.translate(desk.x, desk.y);
     cr.scale(desk.scale, desk.scale);
-    cr.rectangle(0, 0, 448, 562);
-    cr.clip(); // 桌脚的余光也不越过落脚线。
     cr.setLineJoin(Cairo.LineJoin.ROUND);
     cr.setLineCap(Cairo.LineCap.ROUND);
     if (cue === 'Relay') {
-        relay(cr, desk.crown, t);
-    } else {
-        table(cr, desk);
-        if (cue === 'Item' || cue === 'Glow' || cue === 'Ready') {
-            const reading = desk.item === 'Book';
-            const top = reading ? 309 : 261;
-            const y = cue === 'Item' ? mix(391, top, t) : top;
-            if (cue === 'Item') {
-                cr.save();
-                cr.rectangle(250, y, 185, 395 - y);
-                cr.clip();
-            }
-            if (reading)
-                book(cr, desk);
-            else
-                computer(cr, desk);
-            if (cue === 'Item') {
-                cr.restore();
-                cr.moveTo(288, y);
-                cr.curveTo(322, y - 22, 380, y + 22, 417, y);
-                thread(cr, 1);
-                token(cr, [350 + 52 * Math.sin(t * TAU), y], .57, t * TAU);
-            } else if (cue === 'Glow') {
-                light(cr, 350, y, 36, 1 - t);
-                spark(cr, 350, y, 17, GOLD, 1 - t);
-            }
-        }
+        relay(cr, desk.crown, [legs[3][0] + dx, legs[3][1] + dy], t);
     }
-    if (motion === 'Extend' || motion === 'Hold' || motion === 'Relax') {
-        // 仅提示舒展的节律，身体仍用原来的垂手站姿。
-        const a = motion === 'Hold' ? 1 : motion === 'Extend' ? tick / 60 : 1 - tick / 60;
-        for (const x of [106, 366]) {
-            cr.moveTo(x, 225);
-            cr.relCurveTo(x < 216 ? -25 : 25, -36 * a, 0, -73 * a, 0, -94 * a);
-            thread(cr, .72 * a);
-            spark(cr, x, 225 - 94 * a, 13, GOLD, a);
+    cr.translate(dx, dy);
+    if (cue === 'Legs') {
+        for (const [i, [a, b]] of legs.entries()) {
+            const v = Math.min(b, edge);
+            const column = z => mix(a, rail[i][0], (b - z) / (b - rail[i][1])) +
+                7 * Math.sin((b - z) * .1);
+            if (v < b) {
+                // 圆头带一圈薄晕，从脚底上方两像素起笔，避免近侧光晕被底缘切掉。
+                cr.moveTo(a, Math.max(v, b - 2));
+                for (let z = b - 3; z > v; z -= 3)
+                    cr.lineTo(column(z), z);
+                cr.lineTo(column(v), v);
+                thread(cr, .8 - .5 * t);
+                spark(cr, column(v), v, Math.min(9, b - v), SILVER);
+            }
+            if (i === 3)
+                token(cr, [column(v), v], .55, t * TAU);
+        }
+    } else if (cue === 'Top') {
+        const l = rail[2][0] - 12;
+        const r = rail[1][0] + 12;
+        for (const sign of [-1, 1]) {
+            for (let j = 0; j <= 40; j++)
+                cr.lineTo(mix(l, r, j / 40), edge + sign * 8 * Math.sin(TAU * (j / 20 - t)));
+            thread(cr, .8);
+        }
+        token(cr, [mix(rail[3][0], x, t), mix(rail[0][1], y, t)], .55, t * TAU);
+    } else if (cue === 'Item' || cue === 'Glow') {
+        const [a, b] = desk.item === 'Book' ? model.book : model.computer;
+        if (cue === 'Item') {
+            const h = Math.sin(Math.PI * t);
+            const u = mix(x, a, t);
+            const v = mix(y, b, t) - 28 * h;
+            cr.moveTo(x, y);
+            cr.curveTo(x + 40, y - 26, u - 40, v + 16, u, v);
+            thread(cr, h);
+            token(cr, [u, v], .55 * Math.min(1, 4 * (1 - t)), t * TAU);
+        } else {
+            light(cr, a, b, 37, 1 - t);
+            spark(cr, a, b, 15, GOLD, 1 - t);
         }
     }
     cr.restore();

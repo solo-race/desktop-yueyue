@@ -532,7 +532,10 @@ require([...began.keys()].join() === actions.join() && down.size === 90 && up.si
     began.get('Departing') - began.get('StandingUp') === 225 &&
     journey[began.get('Departing') + 29].plan.reason === 'Rested', '没有走完完整的坐下与起身');
 require(locks > 1000, '没有检查完整行程的支撑点');
-require(seen.size === renderer.atlas.poses.length, `真实行程只有 ${seen.size} 个姿态`);
+// 开场行程仍须完整覆盖全部 578 个原姿态，桌前动作在 desk.js 中单独回放。
+const ordinary = renderer.atlas.clips.BookReach[1];
+require(seen.size === ordinary && renderer.atlas.poses.slice(0, ordinary).every((_, i) => seen.has(i)),
+    `真实行程只有 ${seen.size} 个姿态`);
 
 // 从同一进程入口以不同频率取样，逆序重绘，验证缓存、上次绘制和漏掉的事件都不影响本帧。
 function composite(frame) {

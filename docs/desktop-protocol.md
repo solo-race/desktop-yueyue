@@ -87,9 +87,12 @@ GNOME 实机启动时传 `--detect-work`。Linux 下改用本机信号，不使�
 
 ## 阅读与办公
 
-`Read`、`Work` 沿用上述入座和中断规则。椅子织好后增加 `Furnishing`，再顺裙坐下；`Reading`、`Working` 坐稳 108000 拍后起立。椅子在起身和 `Stretching` 期间仍然完整，`Clearing` 先撤桌再收椅。回正后进入 `MovementBreak`，走动和张望时即使保留意图也不显示道具。
+`Read`、`Work` 就位时左右分别留 0.40、0.76 倍站高，必要时向内走 1–3 步。GNOME 传入的 `area.height` 比实际工作区少 12 个逻辑像素，给低于脚线的桌脚留位；模拟和绘制共用 `feet`，不要再扣一次。
 
-身体与椅子仍取 `pose.rest`，使用 `pose.desk` 的 `item/cue/amount` 画桌前物品、`motion/tick` 取手势。拖离后这两组立即清空；`pose.deskExit` 若非 `null`，只为 `pose.unfold` 补充被打断的身体姿态。详见[逐拍时序、循环、接触和脱离契约](desk-activities.md#回帧就是时钟)。
+椅子织好后增加 `Furnishing`，再顺裙坐下；`Reading`、`Working` 坐稳 108000 拍后起立。椅子在起身和 `Stretching` 期间仍然完整，`Clearing` 先撤桌再收椅。伸腰和撤物时双脚支撑，`Departing` 换脚回正，随后进入 `MovementBreak`。走动和张望时即使保留意图也不显示道具。
+
+- `pose.rest` 给出起坐帧与椅子状态。用 `pose.desk.item/cue/amount` 画前景桌具，`motion` 不为 `None` 时用物品和 `motion/tick` 选完整身体与接触裁片，优先于坐稳的 Sit:90 或垂手的 Align:12。按住时仍按冻结的采样画，不随 `Held` 计时。
+- 拖离后这两组立即清空。`pose.deskExit` 若非 `null`，其 `source/motion/tick` 指明被打断的姿态，`elapsed` 为脱离后已过拍数。第 0 拍取原姿，不带道具。读写中断后前 18 拍按中断起点收手起身，再取 `pose.unfold` 转正；伸腰中断后从第 1 拍起直接按 `pose.unfold` 落臂换脚。`clip="Stretch"` 只用于 `unfold`，`frame` 为伸腰片的零基帧号（0–90），不是 60 Hz 拍号。详见[逐拍时序、循环、接触和脱离契约](desk-activities.md#回帧就是时钟)。
 
 ## 程序摆尾
 
