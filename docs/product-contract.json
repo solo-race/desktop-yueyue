@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "product": {
+    "name": "Yueyue · 月月",
+    "purpose": "离线自主活动、可鼠标互动的独立银发小恶魔桌宠。"
+  },
+  "primary_users": [
+    {
+      "id": "desktop-user",
+      "role": "桌宠使用者",
+      "technical_level": "普通桌面操作与开发验收",
+      "work_context": "工作时在桌面陪伴月月，能自然观察她自主活动并通过鼠标互动。"
+    }
+  ],
+  "jobs_to_be_done": [
+    {
+      "id": "autonomous-rest",
+      "statement": "观察月月根据自身状态自然活动、休息和继续活动，而无需手动驱动行为。"
+    },
+    {
+      "id": "chair-conjuring",
+      "statement": "看到月月以符合其角色风格的 Token 魔法召唤道具并自然使用它们。"
+    }
+  ],
+  "must_reduce": [
+    "突兀的姿态切换、显隐及交互中断",
+    "重复烘焙运行时可生成的效果"
+  ],
+  "must_not_become": [
+    "依赖 LLM 或网络的桌宠",
+    "其他桌宠源码的兼容层",
+    "需要用户持续手动驱动的动画播放器"
+  ],
+  "experience_principles": [
+    "自主模拟决定行为，宿主负责表现",
+    "重用已选定美术基线，不把未验收候选当正式资产",
+    "小尺寸可读、动作与互动连续自然"
+  ],
+  "canonical_docs": [
+    "README.md",
+    "AGENTS.md",
+    "docs/desktop-protocol.md",
+    "docs/memory/models.yaml",
+    "docs/art/build.md"
+  ],
+  "governance": {
+    "mode": "advisory",
+    "product_review_required_for": [
+      "product_slice",
+      "product_correction"
+    ],
+    "checkpoint_every_root_runs": 5
+  }
+}
