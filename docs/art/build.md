@@ -39,6 +39,8 @@ Cove 中本地追加的对象会保留来源路径（可能含 Windows 盘符）
 
 已选基线是 **Vesper 人物、8 件独立道具、3 个静态试姿和顺裙落座动画**，详见[选型记录](../memory/models.yaml)。私有副本按 `vesper-小写文件名.blend` 存放，例如 `local/input/vesper-yueyue.blend`。以清单中的 SHA-256 识别，不以重建目录或同名文件替换。
 
+只试作人物表情时，使用独立的 [vesper-expressions 配方与单张审片方法](expressions.md#重建与单张审片)，不运行完整试装。
+
 只需道具时运行第一条，无需人物输入。第二条是完整重建，**已包含**道具；另需 `cove.blend`、`inventory.json`、`crescent.blend` 和 Blender 的 H.264 编码支持。
 
 ```sh

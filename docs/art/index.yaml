@@ -2,6 +2,7 @@ version: 1
 path_base: repository
 documents:
   guide: docs/art/build.md
+  face_studies: docs/art/expressions.md
   selections: docs/memory/models.yaml
   catalog: art/blender/catalog.json
 commands:
@@ -104,6 +105,14 @@ recipes:
     source: art/blender/vesper/props.py
     placements: art/blender/vesper/layout.py
     private_inputs: []
+  vesper-expressions:
+    purpose: 第 21 帧活模型的六组表情候选，重开检查，不自动出图
+    source: art/blender/vesper/faces.py
+    eyes: art/blender/vesper/face_eyes.py
+    brows_and_lips: art/blender/vesper/face_forms.py
+    checks: art/blender/vesper/face_check.py
+    review: art/blender/vesper/face_review.py
+    private_inputs: [vesper-yueyue]
   vesper-sit:
     purpose: 从已选人物与椅子单独烘焙顺裙落座，末姿比对已选单椅试姿
     source: art/blender/vesper/retake.py
