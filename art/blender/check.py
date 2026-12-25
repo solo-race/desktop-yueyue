@@ -148,6 +148,7 @@ def check_catalog(trees):
     final_steps = {"reed-shoulder": "reed:verify", "iris-fit": "iris.fit:build",
                    "lune": "lune.study:build", "vesper": "vesper.review:build",
                    "vesper-expressions": "vesper.face_check:verify",
+                   "vesper-profile": "vesper.profile:verify",
                    "vesper-sit": "vesper.retake:verify"}
     final_steps.update({f"lune-{grade}": f"lune.study:{grade}" for grade in variants})
     for recipe, last in final_steps.items():

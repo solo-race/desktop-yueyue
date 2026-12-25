@@ -47,6 +47,14 @@ def contour(p, live, *, upper=0., lower=0., tilt=0., arch=0., inner=0., outer=0.
     return d
 
 
+def attach_tufts(brush, tufts, face):
+    """Translate each solid tuft so its root stays on the painted triangle."""
+    for link in ast.literal_eval(brush['Root map']):
+        start = link['root']
+        correction = link['w'] @ face[link['ids']] - tufts[start]
+        tufts[start:start+98] += correction
+
+
 def lids(scene, p, quills, border, *, recess=0., **curve):
     """The live head already includes Quiet, orbital lining and the blink."""
     live = world_points(scene.objects[HEAD])
@@ -64,12 +72,7 @@ def lids(scene, p, quills, border, *, recess=0., **curve):
     cap[49] = cap[25:49].mean(axis=0)
     brush = scene.objects[QUILLS]
     tufts = contour(quills, world_points(brush), **curve)
-    # Keep the six solid lash roots on the painted upper line, including
-    # where its local curvature differs from that of a rigid tassel.
-    for link in ast.literal_eval(brush['Root map']):
-        start = link['root']
-        correction = link['w'] @ d[link['ids']] - tufts[start]
-        tufts[start:start+98] += correction
+    attach_tufts(brush, tufts, d)
     return {HEAD: d, CAP: cap, QUILLS: tufts}
 
 

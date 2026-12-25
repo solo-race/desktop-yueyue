@@ -80,13 +80,14 @@ def images():
     return {im.name: digest(im.packed_file.data) for im in bpy.data.images if im.source == 'FILE'}
 
 
-def verify(inputs, out):
-    source = opened(inputs['vesper-yueyue'])
+def check_studies(base, model):
+    """Test the saved head as built, with any independent profile control on."""
+    source = opened(base)
     before = {o.name: _world(o) for o in source.objects if o.type == 'MESH'}
     original = {k: shape_data(source.objects[k]) for k in (HEAD, CAP, QUILLS)}
     textures = images()
     border = rim(world_points(source.objects[HEAD]), world_points(source.objects[CAP]))
-    scene = opened(out / 'Vesper-Expressions.blend')
+    scene = opened(model)
     assert images() == textures
     assert {o.name for o in scene.objects if o.type == 'MESH'} == before.keys()
     head = scene.objects[HEAD]
@@ -105,6 +106,11 @@ def verify(inputs, out):
         assert all(head.data.shape_keys.key_blocks[key].value == 1. for key in study.channels()), name
         fit(scene, name, native, border, fringe)
     pose_face(scene, None)
+    return scene, original
+
+
+def check_restored(scene, original):
+    head = scene.objects[HEAD]
     for name, old in original.items():
         restored = shape_data(scene.objects[name])
         for group in ('keys', 'drivers'):
@@ -114,3 +120,8 @@ def verify(inputs, out):
         tree = head.data.materials[slot].node_tree
         assert tree.nodes[TINT].outputs[0].default_value == 0.
         assert all(f.is_valid and f.driver.is_valid for f in tree.animation_data.drivers)
+
+
+def verify(inputs, out):
+    scene, original = check_studies(inputs['vesper-yueyue'], out / 'Vesper-Expressions.blend')
+    check_restored(scene, original)
