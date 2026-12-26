@@ -41,7 +41,7 @@ Cove 中本地追加的对象会保留来源路径（可能含 Windows 盘符）
 
 只试作人物表情时用 [vesper-expressions](expressions.md#重建与单张审片)；要独立重建 [4D 头部美术基线](profile.md)，用 `vesper-profile`。两者都只需已选人物，不运行完整试装。
 
-试拍[抓起拖拽](reactions.md)用 `vesper-reactions`，输入是已选的 **4D 文件本身**。先重开、逐姿检查和看小图，单独出片；不走桌宠图集导出。
+试拍[连续点击与拖拽](reactions.md)用 `vesper-reactions`，输入是已选的 **4D 文件本身**。先重开、逐姿检查；连点先看同姿的无袖 / 有袖多角度小图，再单独出片；不走桌宠图集导出。
 
 只需道具时运行第一条，无需人物输入。第二条是完整重建，**已包含**道具；另需 `cove.blend`、`inventory.json`、`crescent.blend` 和 Blender 的 H.264 编码支持。
 

@@ -9,7 +9,7 @@ import cairo
 import numpy as np
 
 from build import LOCAL
-from vesper.reaction_cues import COUNTS, DOWN, FPS, SPAN, UP, frames, sequence
+from vesper.reaction_cues import BEAT, COUNTS, DOWN, FPS, SPAN, UP, Drag, frames, sequence
 from vesper.reaction_projection import FLOOR, HEIGHT, place, pointer, tail
 
 SIZE = 1920, 1080
@@ -53,12 +53,13 @@ def _studio(clip):
     cr.arc(1070, 70, 19, 0, tau)
     cr.fill()
     _text(cr, 1140, 93, '月月', 46, INK, True)
-    _text(cr, 1774, 89, '抓起拖拽', 33, GARNET)
+    _text(cr, 1774, 89, '连续点击' if clip == 'click' else '抓起拖拽', 33, GARNET)
     return card
 
 
 def _timeline(cr, clip, i):
-    groups = [(0, '拎起急拖'), (95, '放缓'), (205, '再急拖'), (257, '放缓'), (UP, '松手')]
+    groups = ([(0, '左侧连点'), (BEAT, '右侧连点')] if clip == 'click' else
+              [(0, '拎起急拖'), (95, '放缓'), (205, '再急拖'), (257, '放缓'), (UP, '松手')])
     total = COUNTS[clip]
     for (a, name), (b, _) in zip(groups, groups[1:]+[(total, '')]):
         x = 1040+800*a/total
@@ -155,7 +156,7 @@ def compose(studio, clip, i, cue, folder, index):
     cr.paint()
     h, dest, anchor = place(cue)
     k = h/SPAN
-    _shadow(cr, anchor[0], cue.z/465)
+    _shadow(cr, anchor[0], cue.z/465 if isinstance(cue, Drag) else 0)
     nodes = list(tail(i, cue, anchor, k))
     unit = HEIGHT*k/240
     assert all(abs(hypot(x-u, y-v)-unit*240*.61/16) < 1e-8
@@ -163,13 +164,14 @@ def compose(studio, clip, i, cue, folder, index):
     assert 12*unit < nodes[-1][0] < 960-12*unit and 12*unit < nodes[-1][1] < FLOOR-12*unit
     _tail(cr, nodes, unit)
     cr.save()
-    cr.translate(*dest)
-    cr.scale(h/1056, h/1056)
-    dest = (0, 0)
+    if isinstance(cue, Drag):
+        cr.translate(*dest)
+        cr.scale(h/1056, h/1056)
+        dest = (0, 0)
     _paste(cr, folder / f'{index:03d}.png', dest, (792, 1056))
     cr.restore()
     tip, alpha, pressed, ring = pointer(i, cue, anchor)
-    if DOWN <= i < UP:
+    if isinstance(cue, Drag) and DOWN <= i < UP:
         assert pressed and tip == anchor
     _cursor(cr, tip, alpha, pressed, ring)
     _paste(cr, folder / f'{index:03d}-detail.png', (1040, 140), (800, 800))

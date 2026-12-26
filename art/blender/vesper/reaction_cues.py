@@ -1,10 +1,11 @@
-"""Deterministic drag input study. Frames at 30 Hz, world mm, Z up."""
+"""Two separate, deterministic input studies. Frames at 30 Hz, world mm, Z up."""
 from dataclasses import dataclass
 from math import exp, radians, sin, tanh
 
 FPS = 30
+BEAT = 127
 DOWN, UP = 12, 296
-COUNTS = {'drag': 345}
+COUNTS = {'click': 2*BEAT, 'drag': 345}
 SHOULDERS = (0., 28., 1307.2)
 ROOT = (0., 28., 900.)
 DRAG_VIEW = radians(14)
@@ -25,6 +26,35 @@ class Face:
     blink: float = 0.
     squeeze: float = 0.
     blank: float = 0.
+
+
+@dataclass(frozen=True)
+class Click:
+    fold: float
+    yaw: float
+    nod: float
+    face: Face
+    lift: float = 0.
+
+
+def click(f, pointer_side):
+    # The third tap breaks the pose. Look away first; hit the high
+    # cross on closed eyes, then let the shoulders fall into the grip.
+    attack = ease(19, 39, f)
+    attack += .7*attack*(1-attack)**2
+    release = ease(78, 120, f)
+    fold = attack*(1-release)
+    lift = window(30, 38, 39, 49, f)
+    turn = window(20, 30, 84, 114, f)
+    nod = (2.1*window(19, 23, 23, 28, f) - 4*window(23, 33, 35, 48, f)
+           - 1.6*window(35, 49, 84, 108, f) + .8*window(50, 61, 61, 74, f)
+           + 1.2*window(98, 111, 111, 122, f))
+    face = Face(window(19, 26, 88, 115, f), window(30, 34, 71, 78, f))
+    return Click(fold, -30*pointer_side*turn, nod, face, lift)
+
+
+def clicks():
+    return [click(i % BEAT, -1 if i < BEAT else 1) for i in range(COUNTS['click'])]
 
 
 @dataclass(frozen=True)
@@ -95,18 +125,18 @@ def drags():
 
 
 # A handful of proofs before full playback; one file per camera and pose.
-KEYS = {'drag': (44, 126, 226, 306)}
+KEYS = {'click': (26, 30, 39, 53, 96, BEAT+30, BEAT+39, BEAT+53, BEAT+96), 'drag': (44, 126, 226, 306)}
 SPAN, DROP = 2220., 303.  # full-height orthographic shot about SHOULDERS, mm
 
 
 def sequence(clip):
-    return {'drag': drags}[clip]()
+    return {'click': clicks, 'drag': drags}[clip]()
 
 
 def frames(clip):
-    """Render identical held poses once."""
+    """Render identical held poses once. Never reuse across the two studies."""
     first = {}
     for i, cue in enumerate(sequence(clip)):
         # The idle endpoints of the grab have no time-dependent articulation.
-        key = cue if cue.air else cue.face
+        key = cue if clip == 'click' or cue.air else cue.face
         yield first.setdefault(key, i)

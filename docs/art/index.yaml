@@ -123,10 +123,14 @@ recipes:
     checks: art/blender/vesper/face_check.py
     private_inputs: [vesper-yueyue]
   vesper-reactions:
-    purpose: 4D 抓起拖拽，独立审片，不替换桌宠姿态
+    purpose: 4D 连点避让与抓起拖拽，两条独立审片，不替换桌宠姿态
     source: art/blender/vesper/reaction_face.py
     eye_materials: art/blender/vesper/reaction_ink.py
     arms: art/blender/vesper/reaction_arms.py
+    click: art/blender/vesper/fold.py
+    click_skin: art/blender/vesper/fold_fit.py
+    click_cloth: art/blender/vesper/fold_cloth.py
+    click_checks: art/blender/vesper/fold_check.py
     drag: art/blender/vesper/suspended.py
     cues: art/blender/vesper/reaction_cues.py
     playback: art/blender/reactions.py
