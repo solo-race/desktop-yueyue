@@ -49,6 +49,41 @@ static class Demo
         }
     }
 
+    public static void Night(int seed)
+    {
+        Workspace bounds = new(0, 0, 1000, 700);
+        Vector2 goal = new(900, 650);
+        var map = new ActivityMap(bounds, 100, [new(0, 0, 620, 700), new(520, 0, 480, 700)],
+            [new(650, 300, 50, 400)], [goal]);
+        var time = new TimeOnly(1, 0);
+        var t = new Trial(seed, desk: bounds, localTime: time);
+        t.Sim.SetActivityMap(map);
+        Console.WriteLine($"月月 · seed={seed} · 两个相连区域，障碍 x=650…700、y=300…700");
+        t.Until(f => f.Activity == Turning, 90 * Simulation.Hz, "没有出发");
+        var route = map.Route(t.State.Feet, goal);
+        Console.WriteLine($"自主出行：{t.State.Feet} → {string.Join(" → ", route)}");
+        t.Expect(t.Sim.Destination == goal, "没有选中安全点");
+        t.Until(f => f.Plan.Reason == Reason.Arrived, 60 * Simulation.Hz, "未能绕行");
+        Console.WriteLine($"{time.Add(t.Sim.Elapsed):HH:mm:ss} 抵达 {t.State.Feet}");
+
+        for (int i = 0; i < 3600 && t.State.Activity != Sleeping; i++)
+            t.Steps(Simulation.Hz);
+        t.Expect(t.State.Activity == Sleeping, "深夜未入睡");
+        var saved = t.Sim.Snapshot;
+        time = time.Add(t.Sim.Elapsed);
+        Console.WriteLine($@"{time:HH:mm:ss} 入睡，预计还睡 {Simulation.TimeOf(saved.RemainingSleepTicks):hh\:mm\:ss}");
+        var gap = TimeSpan.FromHours(2);
+        time = time.Add(gap);
+        var after = new Trial(seed, desk: bounds, localTime: time, memory: t.Sim.Memory);
+        after.Sim.SetActivityMap(map);
+        after.Sim.Restore(saved, gap);
+        var left = Simulation.TimeOf(after.Sim.Snapshot.RemainingSleepTicks);
+        Console.WriteLine($@"{time:HH:mm:ss} 离线两小时后重启：{after.State.Activity}，剩余 {left:hh\:mm\:ss}，步号 {after.State.Step}");
+        time = time.Add(left);
+        after.Sim.SyncClock(time, left);
+        Console.WriteLine($"{time:HH:mm:ss} 解锁：{after.State.Activity} · {after.State.Plan.Reason}，步号 {after.State.Step}");
+    }
+
     public static void Run(int seed)
     {
         var t = new Trial(seed);

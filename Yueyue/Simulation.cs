@@ -20,8 +20,10 @@ public sealed partial class Simulation
 
     public TimeSpan Elapsed { get; private set; }
     public float Size { get; }
-    public Frame State => new(step, feet, velocity, facing, activity, Progress, OnFloor, Support,
-        plan, fatigue, displeasure, interactions, CurrentPose());
+    public Frame State => new(step, feet, velocity, facing, IsSleeping ? Sleeping : activity,
+        Progress, OnFloor, Support, plan, fatigue, displeasure, interactions, IsSleeping
+            ? CurrentPose() with { Expression = Expression.Drowsy, Blink = 1, Attentive = false, Eyes = default, Head = default }
+            : CurrentPose());
 
     public Simulation(Workspace workspace, float size, int seed = 27)
     {
@@ -52,7 +54,8 @@ public sealed partial class Simulation
                 throw new ArgumentException("输入须在当前时间段内按时间排序，坐标须有限。", nameof(inputs));
             while (TimeOf(step + 1) < input.At) Tick(onStep);
             Elapsed = input.At;
-            Observe(input);
+            if (plan.Intent == Intent.Sleep && input.Kind == Pointer.Down && HitTest(input.Position)) Wake();
+            if (plan.Intent != Intent.Sleep) Observe(input);
             var before = interactions;
             var interest = ActiveInterest;
             HandleDrag(input);
@@ -66,6 +69,7 @@ public sealed partial class Simulation
     {
         workspace.Validate();
         if (desk == workspace) return;
+        if (map is not null) SetActivityMap(null);
         bool grounded = OnFloor;
         float oldX = feet.X;
         desk = workspace;
@@ -85,8 +89,15 @@ public sealed partial class Simulation
         Elapsed = TimeOf(++step);
         age++;
         if (routineRandom is not null) LearnStep();
-        if (Interrupted) TickMotion();
-        else if (routineRandom is null || !TickRoutine()) TickAutonomy();
+        if (routineRandom is null || !TickRest())
+        {
+            if (Interrupted) TickMotion();
+            else if (routineRandom is null || !TickRoutine())
+            {
+                if (map is null) TickAutonomy();
+                else TickNavigation();
+            }
+        }
         TickPose();
         onStep?.Invoke(State);
     }
@@ -104,7 +115,7 @@ public sealed partial class Simulation
     private float Phase(Activity action, int ticks, int length) => action == Walking && clip == TravelClip.Stride
         ? gait : MathF.Min(1, (float)ticks / (length > 0 ? length : 15));
 
-    private bool OnFloor => feet.Y == desk.Floor;
+    private bool OnFloor => map is null ? feet.Y == desk.Floor : activity != Held && map.IsSafe(feet);
     private float Margin => MathF.Min(Size * .24f, desk.Width / 2);
     private float MinX => desk.Left + Margin;
     private float MaxX => MathF.Max(MinX, desk.Left + (desk.Width - Margin));

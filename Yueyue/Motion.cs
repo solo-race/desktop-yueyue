@@ -12,7 +12,7 @@ public sealed partial class Simulation
     private struct Drag
     {
         public TimeSpan Start, SampleTime;
-        public Vector2 Grip, UnclampedFeet, Sample, Speed;
+        public Vector2 Origin, Grip, UnclampedFeet, Sample, Speed;
         public float Travel, FastTravel;
         public bool CanTap, Lifted, Rough;
     }
@@ -25,9 +25,9 @@ public sealed partial class Simulation
         {
             drag = new Drag
             {
-                Start = input.At, SampleTime = input.At, Sample = feet, UnclampedFeet = feet,
+                Origin = feet, Start = input.At, SampleTime = input.At, Sample = feet, UnclampedFeet = feet,
                 Grip = input.Position - feet, CanTap = OnFloor && !Interrupted,
-                Lifted = desk.Floor - feet.Y > .07f * Size
+                Lifted = map is null && desk.Floor - feet.Y > .07f * Size
             };
             if (!Interrupted) PauseGoal();
             velocity = default;
@@ -39,12 +39,14 @@ public sealed partial class Simulation
         if (input.Kind is Pointer.Up or Pointer.Cancel) Release(input);
     }
 
+    private float LiftDistance => map is null ? desk.Floor - feet.Y : Vector2.Distance(drag.Origin, feet);
+
     private void FollowHand(Input input)
     {
         Vector2 next = input.Position - drag.Grip;
         drag.UnclampedFeet = next;
         feet = Constrain(next);
-        if (!drag.Lifted && desk.Floor - feet.Y > .07f * Size)
+        if (!drag.Lifted && LiftDistance > .07f * Size)
         {
             drag.Lifted = true;
             ReactToLift();
@@ -80,12 +82,12 @@ public sealed partial class Simulation
     private void Release(Input input)
     {
         ReleaseKind kind = ReleaseKind.Place;
-        drag.Lifted |= desk.Floor - feet.Y > .07f * Size;
+        drag.Lifted |= LiftDistance > .07f * Size;
         if (input.Kind == Pointer.Cancel) kind = ReleaseKind.Cancel;
         else if (drag.CanTap && !drag.Lifted && drag.Travel < TapRadius && (input.At - drag.Start).TotalSeconds < .28)
         {
             kind = ReleaseKind.Tap;
-            feet.Y = desk.Floor;
+            if (map is null) feet.Y = desk.Floor;
             ReactToTap();
         }
         else if (drag.Speed.Length() > 3.3f)
@@ -99,6 +101,11 @@ public sealed partial class Simulation
             Releases = interactions.Releases + 1, LastRelease = kind,
             Taps = interactions.Taps + (kind == ReleaseKind.Tap ? 1 : 0)
         };
+        if (map is not null)
+        {
+            PlaceOnMap(kind);
+            return;
+        }
         StopAtEdges();
         if (!OnFloor || velocity.Y < 0) Begin(Falling);
         else TouchDown();

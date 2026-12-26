@@ -28,8 +28,8 @@ public sealed partial class Simulation
     public void SyncClock(TimeOnly localTime, TimeSpan gap)
     {
         if (routineRandom is null) throw new InvalidOperationException("请在构造时提供当地时刻。");
-        Memory = Memory.Fade(gap);
         startTime = localTime.Add(-Elapsed);
+        ResumeAfterGap(gap);
     }
 
     // 计划在抬头、转身、被拎起时可能不变。练习和互动都按当时真正做的事归因。
@@ -95,7 +95,7 @@ public sealed partial class Simulation
         double draw = routineRandom!.NextDouble();
         var next = draw < weights.Read ? Intent.Read : Intent.Work;
         // 一段翻页或六轮打字。剩余时间不够一整段就起身，不开启几秒的专注。
-        int length = next == Intent.Read ? 31 * Hz : 372 * Hz / 10;
+        int length = RoutineSnapshot.SegmentLength(next);
         if (draw >= weights.Read + weights.Work || deskTicks + length > deskLimit)
         {
             BeginFreeTime();

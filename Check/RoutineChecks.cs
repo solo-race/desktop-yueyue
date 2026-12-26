@@ -56,7 +56,8 @@ static partial class Checks
         var memory = t.Sim.Memory;
         var gap = TimeSpan.FromHours(18);
         t.Sim.SyncClock(new(18, 58), gap);
-        t.Expect(t.State == before && t.Sim.Memory == memory.Fade(gap), "挂起应只遗忘，不补做活动");
+        t.Expect(t.State.Step == before.Step && t.State.Activity == Idle && t.State.Fatigue == 0
+            && t.Sim.Memory == memory.Fade(gap), "长时间挂起应休息和遗忘，不补做活动");
         var restart = new Trial(desk: new(0, 0, 40, 500), localTime: new(18, 58), memory: t.Sim.Memory);
         restart.Expect(restart.State.Step == 0 && restart.State.Activity == Idle && restart.Sim.Memory == t.Sim.Memory,
             "跨会话应保留印象，不保留上一会话的动作");

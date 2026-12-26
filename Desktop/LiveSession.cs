@@ -6,12 +6,14 @@ using Yueyue;
 // 只有实时桌面读写时钟和存档。回放仍只取决于请求序列。
 sealed class LiveSession(string? filename)
 {
-    private sealed record Archive(int Version, DateTime SavedUtc, RoutineMemory Memory);
+    private sealed record LegacyArchive(int Version, DateTime SavedUtc, RoutineMemory Memory);
+    private sealed record Archive(int Version, DateTime SavedUtc, RoutineMemory Memory, RoutineSnapshot Snapshot);
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         AllowDuplicateProperties = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
         // 记忆是值类型，不能将缺少的字段静默补成零。
         TypeInfoResolver = new DefaultJsonTypeInfoResolver
         {
@@ -22,14 +24,25 @@ sealed class LiveSession(string? filename)
     private string? path;
     private DateTimeOffset lastFrame;
     private TimeSpan drift;
+    private bool savedSleeping;
     private TimeSpan nextSave = TimeSpan.FromMinutes(1);
 
     public Simulation Start(Workspace workspace, TimeSpan elapsed)
     {
         lastFrame = DateTimeOffset.Now;
         var start = lastFrame - elapsed;
-        return new Simulation(workspace, 240, Random.Shared.Next(), TimeOnly.FromDateTime(start.DateTime),
-            Restore(start.UtcDateTime));
+        var saved = Load();
+        var simulation = new Simulation(workspace, 240, Random.Shared.Next(),
+            TimeOnly.FromDateTime(start.DateTime), saved?.Memory ?? default);
+        if (saved is not null)
+        {
+            // v1 没有未完成的活动，沿用初见状态。两种版本都由模拟一次结算离线间隔。
+            savedSleeping = saved.Snapshot.SleepTicks > 0;
+            var gap = start.UtcDateTime - saved.SavedUtc;
+            simulation.Restore(saved.Version == 1 ? simulation.Snapshot : saved.Snapshot,
+                gap > TimeSpan.Zero ? gap : TimeSpan.Zero);
+        }
+        return simulation;
     }
 
     public void SyncClock(Simulation simulation, TimeSpan elapsed)
@@ -41,12 +54,14 @@ sealed class LiveSession(string? filename)
         {
             simulation.SyncClock(TimeOnly.FromDateTime((now - elapsed).DateTime),
                 drift > TimeSpan.Zero ? drift : TimeSpan.Zero);
+            // 管道暂停时没有请求可写档。恢复后首帧就保存结算结果，不等下一分钟。
+            if (drift >= TimeSpan.FromSeconds(1)) nextSave = simulation.Elapsed;
             drift = TimeSpan.Zero;
         }
         lastFrame = now;
     }
 
-    private RoutineMemory Restore(DateTime startUtc)
+    private Archive? Load()
     {
         try
         {
@@ -61,10 +76,24 @@ sealed class LiveSession(string? filename)
 
             using var file = File.OpenRead(path);
             if (file.Length > 4096) throw new JsonException();
-            var saved = JsonSerializer.Deserialize<Archive>(file, Json);
-            if (saved is not { Version: 1 } || saved.SavedUtc.Kind != DateTimeKind.Utc || !saved.Memory.IsValid())
+            using var document = JsonDocument.Parse(file);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) throw new JsonException();
+            Archive saved;
+            if (root.TryGetProperty("snapshot", out _))
+            {
+                saved = root.Deserialize<Archive>(Json)!;
+                if (saved.Version != 2 || !saved.Snapshot.IsValid()) throw new JsonException();
+            }
+            else
+            {
+                var old = root.Deserialize<LegacyArchive>(Json)!;
+                if (old.Version != 1) throw new JsonException();
+                saved = new(1, old.SavedUtc, old.Memory, default);
+            }
+            if (saved.SavedUtc.Kind != DateTimeKind.Utc || !saved.Memory.IsValid())
                 throw new JsonException();
-            return saved.Memory.Fade(startUtc - saved.SavedUtc);
+            return saved;
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -80,10 +109,15 @@ sealed class LiveSession(string? filename)
 
     public void Save(Simulation simulation, bool closing = false)
     {
-        if (path is null || (!closing && simulation.Elapsed < nextSave)) return;
+        if (path is null) return;
+        var snapshot = simulation.Snapshot;
+        // 入睡和叫醒立即落盘，避免关机前最后一分钟的状态反转。
+        bool sleeping = snapshot.SleepTicks > 0;
+        if (!closing && sleeping == savedSleeping && simulation.Elapsed < nextSave) return;
+        savedSleeping = sleeping;
         nextSave = simulation.Elapsed + TimeSpan.FromMinutes(1);
         // 关闭前可能已暂停很久，用最后一帧标记记忆的实际时刻。
-        var data = new Archive(1, lastFrame.UtcDateTime, simulation.Memory);
+        var data = new Archive(2, lastFrame.UtcDateTime, simulation.Memory, snapshot);
         string temp = path + "." + Path.GetRandomFileName();
         try
         {

@@ -11,9 +11,11 @@ printf '%s\n' '{"elapsedUs":16667,"area":{"x":0,"y":0,"width":1280,"height":720}
 ## 运行模式
 
 - 无参数：固定种子 27 的短时回放，不读取系统时钟和存档。离屏动作检查用此模式。
-- `--live [记忆文件]`：GNOME 扩展使用的[日常模式](routine.md)。由 C# 管道进程选择本次种子、提供当地时刻、加载和保存习惯。暂停和离线时间只影响时段与遗忘，动作仍只按请求推进。测试时可显式指定独立的文件路径。
+- `--live [记忆文件]`：GNOME 扩展使用的[日常模式](routine.md)。由 C# 管道进程选择本次种子、提供当地时刻、加载和保存习惯与短期活动。暂停或重启时[结算休息、睡眠和遗忘](routine.md#宿主接入与跨会话接续)，不补跑动画。测试时可显式指定独立的文件路径。
 
-两种模式共用请求和回帧格式。日常模式的 `activity` 还可以是 `Reading` 或 `Working`，对应 `plan.intent` 为 `Read` 或 `Work`，`plan.reason` 为 `FreeTime`。中途抬头时 `activity` 为 `Looking`，仍保留原意图。当前绘制端沿用正面姿态。记忆不随回帧发送。
+两种模式共用请求和回帧格式。日常模式的 `activity` 还可以是 `Reading` 或 `Working`，对应 `plan.intent` 为 `Read` 或 `Work`，`plan.reason` 为 `FreeTime`。中途抬头时 `activity` 为 `Looking`，仍保留原意图。当前绘制端沿用正面姿态。短时重启续接的活动使用 `Resume`。记忆与快照不随回帧发送。
+
+长睡计划为 `Sleep / Sleepy`，先 `SittingDown` 再 `Sleeping`。睡眠时 `pose.sit` 和 `pose.blink` 均为 1，`progress` 表示已睡比例。睡足后以 `Rested` 起身，命中身体按下会以 `Woken` 叫醒并正常处理抓取。普通歇脚仍是 `Seated`，不能仅靠 `Drowsy` 判断睡眠。
 
 ## 请求
 
