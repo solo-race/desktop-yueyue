@@ -93,6 +93,9 @@ class Fit:
         if len(cuts) != 234 or any(all(t.ray_cast(p, direction, 1600)[0] is None
                                        for t in tiers.values()) for p in cuts):
             raise ValueError('腿部截面或袜口未被裙层遮住')
+        self._support(g)
+
+    def _support(self, g):
         for s, meshes in self.treads.items():
             floor = min(read_points(m.vertices)[:, 2].min()*1000 for m in meshes)
             delta = floor - self.stage.soles[s][:, 2].min()

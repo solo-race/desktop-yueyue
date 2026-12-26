@@ -52,6 +52,9 @@ def sources():
                 root = origin.split(".")[0]
                 if root in sys.stdlib_module_names or root in BLENDER or root == "numpy":
                     continue
+                # The optional host-side review compositor is not a Blender recipe.
+                if name == "reaction_movie" and origin == "cairo":
+                    continue
                 here = f"{name}:{node.lineno}"
                 require(origin in trees, f"{here}: 缺少本地模块或未声明的依赖 {origin}")
                 for alias in names:
@@ -149,6 +152,7 @@ def check_catalog(trees):
                    "lune": "lune.study:build", "vesper": "vesper.review:build",
                    "vesper-expressions": "vesper.face_check:verify",
                    "vesper-profile": "vesper.profile:verify",
+                   "vesper-reactions": "vesper.reaction_face:verify",
                    "vesper-sit": "vesper.retake:verify"}
     final_steps.update({f"lune-{grade}": f"lune.study:{grade}" for grade in variants})
     for recipe, last in final_steps.items():
