@@ -5,6 +5,7 @@ documents:
   face_studies: docs/art/expressions.md
   head_profile: docs/art/profile.md
   reactions: docs/art/reactions.md
+  activity_disturbances: docs/art/disturbance.md
   selections: docs/memory/models.yaml
   catalog: art/blender/catalog.json
 commands:
@@ -14,6 +15,14 @@ commands:
   reed_sprites: [python3, art/blender/sprites.py]
   vesper_sprites: [python3, art/blender/vesper_sprites.py, "<part>"]
   check_desk: [python3, art/blender/vesper_sprites.py, check-desk]
+activity_disturbances:
+  base: vesper-reactions
+  playback: art/blender/disturbance.py
+  cues: art/blender/vesper/disturbance_cues.py
+  stage: art/blender/vesper/disturbance.py
+  checks: art/blender/vesper/disturbance_check.py
+  movie: art/blender/disturbance_movie.py
+  clips: [walk, read, type, again]
 desktop_sprites:
   source: art/blender/vesper_sprites.py
   projection: art/blender/vesper/desktop.py
