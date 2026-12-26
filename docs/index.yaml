@@ -6,6 +6,7 @@ documents:
   development: AGENTS.md
   art: docs/art/index.yaml
   memory: docs/memory/index.yaml
+  daily_routine: docs/routine.md
   desktop_protocol: docs/desktop-protocol.md
   ubuntu: docs/ubuntu.md
 modules:
@@ -16,6 +17,9 @@ modules:
       frames: Yueyue/Model.cs
       clock_and_workspace: Yueyue/Simulation.cs
       decisions: Yueyue/Autonomy.cs
+      routine: Yueyue/Routine.cs
+      habit_learning: Yueyue/RoutineMemory.cs
+      daily_rhythm: Yueyue/DailyRhythm.cs
       gestures_and_physics: Yueyue/Motion.cs
       attention_and_pose: Yueyue/Pose.cs
       tail_motion: Yueyue/Tail.cs
@@ -28,12 +32,15 @@ modules:
       inputs_and_gestures: Check/InputChecks.cs
       behavior_and_stability: Check/BehaviorChecks.cs
       travel_and_support: Check/TravelChecks.cs
+      habit_learning: Check/MemoryChecks.cs
+      daily_routine: Check/RoutineChecks.cs
       demo: Check/Demo.cs
   desktop:
     project: Desktop/Desktop.csproj
     depends_on: [simulation]
     sources:
       pipe: Desktop/Program.cs
+      live_session: Desktop/LiveSession.cs
       test: Desktop/test_protocol.py
   gnome:
     depends_on: [desktop]
@@ -54,6 +61,7 @@ commands:
   build: [dotnet, build, Check, -c, Release]
   test: [dotnet, run, --project, Check, -c, Release, --, test]
   demo: [dotnet, run, --project, Check, -c, Release, --, demo, --seed, "27"]
+  routine: [dotnet, run, --project, Check, -c, Release, --, routine, --seed, "27"]
   build_desktop: [dotnet, build, Desktop, -c, Release]
   test_desktop: [python3, Desktop/test_protocol.py, -v]
   package_gnome: [python3, Desktop/package.py]

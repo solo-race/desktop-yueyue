@@ -40,7 +40,9 @@ gnome-extensions uninstall yueyue@desktop.local
 
 ## 帧与画面
 
-GJS 用本机 `/usr/bin/dotnet` 启动[桌面模拟进程](desktop-protocol.md)。时间来自宿主单调时钟；至多一帧在途，拖动采样拥挤时优先丢弃旧移动点，暂停后取消旧手势、不追赶暂停时间。管道只传工作区与本次输入，不保存指针轨迹。
+GJS 用本机 `/usr/bin/dotnet` 启动[桌面模拟进程](desktop-protocol.md)，默认传入 `--live`。动作时间来自宿主单调时钟；至多一帧在途，拖动采样拥挤时优先丢弃旧移动点，暂停后取消旧手势、不追赶暂停时间。
+
+[日常记忆](routine.md)保存在 `$XDG_DATA_HOME/yueyue/memory.json`（通常是 `~/.local/share/yueyue/memory.json`），不保存指针轨迹。要从初见重新开始，先停用扩展，再移走此文件。
 
 画面来自[本地 Reed 候选与 Lune 鞋袜](art/build.md)，不是实时 3D。模拟按 60 Hz 固定步推进；宿主约每 33 ms 请求一次，按 `pose.travel` 选取完整身体，不计渲染帧数。正面从站立到坐下共 33 档，左右各自转至 75°，换重心起步，匀速时一圈 72 拍走两步，按支撑脚收步后转回。每个方向另有 33 个起停姿态，按 `StrideTicks` 中的实际位移取样，避免脚停稳了、上身却顿一下再跳走。手腕、裙摆、鬓发和长发有不同的跟随延迟，均来自离线变形。每种姿态均可平视、半闭、闭眼或看向屏幕左、右，不镜像。
 

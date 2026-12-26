@@ -53,7 +53,10 @@ public sealed partial class Simulation
             while (TimeOf(step + 1) < input.At) Tick(onStep);
             Elapsed = input.At;
             Observe(input);
+            var before = interactions;
+            var interest = ActiveInterest;
             HandleDrag(input);
+            if (routineRandom is not null) LearnGesture(before, interest);
         }
         while (TimeOf(step + 1) <= end) Tick(onStep);
         Elapsed = end;
@@ -81,8 +84,9 @@ public sealed partial class Simulation
     {
         Elapsed = TimeOf(++step);
         age++;
+        if (routineRandom is not null) LearnStep();
         if (Interrupted) TickMotion();
-        else TickAutonomy();
+        else if (routineRandom is null || !TickRoutine()) TickAutonomy();
         TickPose();
         onStep?.Invoke(State);
     }

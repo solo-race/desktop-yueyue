@@ -22,13 +22,13 @@ public readonly record struct Input(TimeSpan At, Pointer Kind, Vector2 Position 
 public enum Activity
 {
     Idle, Looking, Turning, Walking, SittingDown, Seated, StandingUp,
-    Held, Falling, Sliding, Landing
+    Held, Falling, Sliding, Landing, Reading, Working
 }
-public enum Intent { Idle, Look, Walk, Rest }
+public enum Intent { Idle, Look, Walk, Rest, Read, Work }
 public enum Reason
 {
     Start, Pause, Curious, Wander, Tired, Rest, Rested, Arrived, Resume,
-    Relocated, PassedTarget, WorkspaceChanged, Upset, Released
+    Relocated, PassedTarget, WorkspaceChanged, Upset, Released, FreeTime
 }
 public readonly record struct Plan(Intent Intent, Reason Reason, float? TargetX = null);
 

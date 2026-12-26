@@ -2,6 +2,13 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Yueyue;
 
+if (args is not ([] or ["--live"] or ["--live", _]))
+{
+    Console.Error.WriteLine("用法：Desktop [--live [记忆文件]]");
+    return 2;
+}
+var live = args.Length == 0 ? null : new LiveSession(args.Length == 2 ? args[1] : null);
+
 var json = new JsonSerializerOptions
 {
     PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -28,8 +35,14 @@ try
 
         var area = request.Area;
         var workspace = new Workspace(area.X, area.Y, area.Width, area.Height);
-        if (simulation is null) simulation = new Simulation(workspace, 240);
-        else simulation.SetWorkspace(workspace);
+        var elapsed = TimeSpan.FromMicroseconds(request.ElapsedUs);
+        if (simulation is null)
+            simulation = live?.Start(workspace, elapsed) ?? new Simulation(workspace, 240);
+        else
+        {
+            simulation.SetWorkspace(workspace);
+            live?.SyncClock(simulation, elapsed);
+        }
 
         // 每个偏移都相对同一帧起点；Advance 校验时间顺序、区间和有限坐标。
         var batch = events.AsSpan(0, request.Inputs.Length);
@@ -48,11 +61,13 @@ try
             batch[i] = new(simulation.Elapsed + TimeSpan.FromMicroseconds(sample.OffsetUs),
                 kind, new(sample.X, sample.Y));
         }
-        simulation.Advance(TimeSpan.FromMicroseconds(request.ElapsedUs), batch);
+        simulation.Advance(elapsed, batch);
+        live?.Save(simulation);
         Console.WriteLine(JsonSerializer.Serialize(simulation.State, json));
         Console.Out.Flush();
         number++;
     }
+    if (simulation is not null) live?.Save(simulation, closing: true);
     return 0;
 }
 catch (Exception e) when (e is JsonException or ArgumentException)

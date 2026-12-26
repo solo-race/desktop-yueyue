@@ -4,6 +4,51 @@ using static Yueyue.Activity;
 
 static class Demo
 {
+    public static void Routine(int seed)
+    {
+        TimeOnly start = new(16, 0);
+        Console.WriteLine($"月月 · seed={seed} · 每天 16:00 相处一小时，离线 23 小时。每两分钟若在阅读就轻点一次。");
+        Console.WriteLine("日   实际分钟（阅读 / 工作 / 迈步）   轻点    习惯份额（阅读 / 工作 / 散步）");
+        RoutineMemory memory = default;
+        for (int day = 1; day <= 7; day++)
+        {
+            var t = new Trial(seed + day - 1, localTime: start, memory: memory);
+            int read = 0, work = 0, walk = 0;
+            void Observe(Frame f)
+            {
+                if (f.Activity == Reading) read++;
+                if (f.Activity == Working) work++;
+                if (f.Pose.Travel.Clip == TravelClip.Stride) walk++;
+            }
+            for (int i = 0; i < 30; i++)
+            {
+                t.Steps(120 * Simulation.Hz, Observe);
+                if (t.State.Activity != Reading) continue;
+                t.Send(Pointer.Down, t.Hand);
+                t.Send(Pointer.Up, t.Hand);
+                t.Send(Pointer.Leave);
+            }
+            memory = t.Sim.Memory;
+            const double minute = 60 * Simulation.Hz;
+            Console.WriteLine($"{day,2}    {read / minute,5:F1} / {work / minute,5:F1} / {walk / minute,5:F1}" +
+                $"           {t.State.Interactions.Taps,2}        {memory.Read.Preference,6:P1} /" +
+                $" {memory.Work.Preference,6:P1} / {memory.Walk.Preference,6:P1}");
+            memory = memory.Fade(TimeSpan.FromHours(23));
+        }
+
+        Console.WriteLine("用同一份记忆比较各时段的空闲选择概率（阅读 / 工作 / 自由活动，非时间占比）");
+        foreach (int hour in new[] { 11, 16, 21 })
+        {
+            string Choices(RoutineMemory m)
+            {
+                var (read, work, free) = DailyRhythm.Weights(new(hour, 0), m, Intent.Idle, TimeSpan.Zero);
+                return $"{read:P0} / {work:P0} / {free:P0}";
+            }
+            Console.WriteLine($"{hour}:00   初见 {Choices(default)}   第八天 {Choices(memory)}" +
+                $"   再离线四周 {Choices(memory.Fade(TimeSpan.FromDays(28)))}");
+        }
+    }
+
     public static void Run(int seed)
     {
         var t = new Trial(seed);
@@ -21,7 +66,7 @@ static class Demo
 
             string action = f.Activity switch
             {
-                Idle => "站立", Looking => "张望",
+                Idle => "站立", Looking => "张望", Reading => "阅读", Working => "工作",
                 Turning => f.Pose.Travel.Clip == TravelClip.TurnIn ? "转回正面" : "转向侧面",
                 Walking => f.Pose.Travel.Clip switch
                 {

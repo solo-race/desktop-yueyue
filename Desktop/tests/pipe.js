@@ -5,7 +5,10 @@ import {FramePipe} from '../gnome/pipe.js';
 const area = {x: 0, y: 0, width: 1280, height: 720};
 const frames = [];
 const errors = [];
-const pipe = new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error));
+const directory = GLib.dir_make_tmp('yueyue-pipe-XXXXXX');
+const memory = `${directory}/memory.json`;
+const start = () => new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error), memory);
+const pipe = start();
 
 function check(ok, message) {
     if (!ok)
@@ -69,9 +72,10 @@ try {
 }
 check(pipe._process.get_successful() && !frames.length && !errors.length,
     '关闭时应完成在途 I/O、停止回调且子进程正常退出');
+check(GLib.file_test(memory, GLib.FileTest.IS_REGULAR), '正常关闭应保存到测试目录');
 
 // 故意发送非法工作区，子进程会在 stderr 明确拒绝第一行。
-const invalid = new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error));
+const invalid = start();
 invalid.tick({...area, width: 0});
 const failure = await receive().catch(error => error);
 invalid.tick(area);
@@ -80,10 +84,12 @@ check(invalid._process.get_exit_status() === 2 && errors.length === 1 && failure
     !frames.length, '子进程失败只通知一次且不再收发');
 
 // 在这个测试自己启动的进程上模拟卡死，验证关闭不依赖下一次主循环 tick。
-const stalled = new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error));
+const stalled = start();
 stalled._process.send_signal(19); // SIGSTOP on Ubuntu amd64
 stalled.tick(area);
 await stalled.close();
 check(stalled._process.get_if_signaled() && stalled._process.get_term_sig() === 9 &&
     !frames.length && errors.length === 1, '关闭时应回收卡死的子进程，不能再回调');
+GLib.unlink(memory);
+GLib.rmdir(directory);
 print('GJS ↔ Desktop: backpressure, drag, pause, shutdown and failure passed');
