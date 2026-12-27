@@ -219,6 +219,7 @@ def _still(scene, path, w, h, samples, proof, full=False):
         alpha[[0, -1]].any() or alpha[:, [0, -1]].any())), path
     if proof and path.stat().st_size >= 1024**2:
         raise ValueError(f'关键图过大：{path}')
+    return alpha
 
 
 def _pairs(stage, folder, i):

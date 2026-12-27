@@ -116,12 +116,17 @@ def capture(stage, g, out, index, *, walking, waist_x=216):
         alpha = _draw(scene, out / f'{index}-{face}.png', *values, crop=True)
         np.minimum(patch, alpha, out=patch)
     expression(scene)
+    return dict(eye=[x, y], **anchors(screen, g, body, walking, waist_x))
+
+
+def anchors(screen, g, body, walking, waist_x):
+    """Use the rendered pose, never a neighbouring frame or idle silhouette."""
     shoulders = screen(g.chest(np.array([0, 28, 1307.2])))
     tail = screen(g.trunk(np.array([[0, 28, 900.]]))[0])
     soles = [] if not walking else [
         [*screen(leg.anchor).round(5).tolist(), round(leg.lift, 4)]
         for leg in g.step.legs.values()]
-    return dict(eye=[x, y], shoulders=shoulders.round(3).tolist(), tail=tail.round(3).tolist(),
+    return dict(shoulders=shoulders.round(3).tolist(), tail=tail.round(3).tolist(),
                 soles=soles, boxes=_boxes(body, waist_x))
 
 
@@ -146,7 +151,9 @@ def _seal(folder, index, pose):
 
 
 def _names(index, pose=None):
-    names = [f'{index}.png', *(f'{index}-{key}.png' for key in EYES)]
+    names = [f'{index}.png']
+    if pose is None or 'eye' in pose:
+        names.extend(f'{index}-{key}.png' for key in EYES)
     if pose and pose.get('contact'):
         names.append(f'{index}-contact.png')
     return names

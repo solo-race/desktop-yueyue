@@ -5,18 +5,21 @@ import Gio from 'gi://Gio';
 import Pango from 'gi://Pango';
 import PangoCairo from 'gi://PangoCairo';
 import {Renderer, paintPet, replay, deskJourney, deskInput} from './studio.js';
+import {encounter} from './encounters.js';
 
-const [root, output, mode = 'motion'] = ARGV;
+const [root, output, mode = 'motion', sample] = ARGV;
 const directory = output && Gio.File.new_for_path(output);
-if (!['motion', 'rest', 'desk'].includes(mode) || !directory?.get_parent()?.equal(Gio.File.new_for_path('local/output')))
-    throw new Error('用法：gjs -m Desktop/tests/reel.js 扩展目录 local/output/新目录 [motion|rest|desk]');
+if (!['motion', 'rest', 'desk', 'reactions'].includes(mode) ||
+    (sample !== undefined && (mode !== 'desk' || sample !== 'sample')) ||
+    !directory?.get_parent()?.equal(Gio.File.new_for_path('local/output')))
+    throw new Error('用法：gjs -m Desktop/tests/reel.js 扩展目录 local/output/新目录 [motion|rest|desk [sample]|reactions]');
 const name = `Vesper-${mode}`;
 const renderer = new Renderer(`${root}/sprites`);
-const ticks = Array.from({length: 3800}, (_, i) => [[16667, 16667, 16666][i % 3]]);
+const ticks = Array.from({length: 4500}, (_, i) => [[16667, 16667, 16666][i % 3]]);
 const area = {x: 0, y: 0, width: 720, height: 720};
-const frames = mode === 'desk' ? [] : replay(root, area, ticks);
+const frames = ['motion', 'rest'].includes(mode) ? replay(root, area, ticks) : [];
 const seated = frames.find(f => f.activity === 'Seated');
-if (mode !== 'desk' && seated?.pose.rest.frame !== 90)
+if (frames.length && seated?.pose.rest.frame !== 90)
     throw new Error('坐姿对照帧与行程不符');
 directory.make_directory(null);
 
@@ -63,8 +66,8 @@ function view(cr, frame, rect, x, y, scale, {ruler = false, night = false, floor
     cr.rectangle(left, floor, width, 1.5);
     if (ruler) {
         // 桌前回放用负原点工作区，跟拍时刻度仍固定在桌面上。
-        const start = mode === 'desk' ? Math.floor((frame.feet.x + (left - x) / scale) / 10) : 0;
-        const last = mode === 'desk' ? start + Math.ceil(width / (scale * 10)) : 72;
+        const start = Math.floor((frame.feet.x + (left - x) / scale) / 10);
+        const last = start + Math.ceil(width / (scale * 10));
         for (let i = start; i <= last; i++) {
             const col = x + (i * 10 - frame.feet.x) * scale;
             cr.rectangle(col, floor + 2, 1.5, i % 5 ? 7 : 18);
@@ -106,7 +109,7 @@ const H = 900;
 function shot(cr, step, section) {
     const frame = frames[step - 1];
     if (section === 1) {
-        view(cr, frame, [0, 0, W, H], 800 + (frame.feet.x - 389) * 2.32, 754, 2.32, {ruler: true});
+        view(cr, frame, [0, 0, W, H], 800 + (frame.feet.x - 301) * 2.32, 754, 2.32, {ruler: true});
         text(cr, '双向行走    /    固定机位', 126, 44, 31);
         text(cr, '原速     1.0 ×', 1384, 51, 24, accent);
         text(cr, '月月     ·     VESPER', 62, 809, 25);
@@ -278,53 +281,61 @@ function deskDrag(at, work) {
     return t => t < 0 ? at(start + t) : held[t];
 }
 
-function deskSheet(read, work) {
-    const surface = new Cairo.ImageSurface(Cairo.Format.RGB24, 2360, 2340);
+function still(surface, suffix = '') {
+    const png = directory.get_child(`${name}${suffix}.png`);
+    surface.writeToPNG(png.get_path());
+    surface.finish();
+    if (png.query_info('standard::size', Gio.FileQueryInfoFlags.NONE, null).get_size() >= 1024 * 1024)
+        throw new Error('预览图超过 1 MiB');
+}
+
+function deskSheet(read, work, detail) {
+    const keys = detail ? [
+        [read(107820), '摊开'], [read(107864), '封面越过书脊'], [read(107912), '合上'],
+        [work(107818), '敲键'], [work(107894), '停键核对'], [work(107968), '撤腕'],
+    ] : [
+        [read(-367), '指尖点触'], [read(-310), '织椅'], [read(-177), '顺裙'], [read(-73), '坐稳'],
+        [work(-42), '桌脚'], [work(-30), '桌面'], [work(-12), '台式机'], [work(70), '敲键'],
+        [read(1852), '翻页'], [read(107910), '合书'], [read(107974), '收手'], [read(108014), '桌与书消散'],
+        [work(108014), '桌与电脑消散'], [work(108158), '起身'], [work(108269), '空椅消散'], [work(108568), '走动休息'],
+    ];
+    const columns = detail ? 3 : 4, width = detail ? 500 : 380;
+    const surface = new Cairo.ImageSurface(Cairo.Format.RGB24, columns * width + 40, 80 + keys.length / columns * 338);
     const cr = new Cairo.Context(surface);
     cr.setSourceRGB(.95, .944, .96);
     cr.paint();
-    text(cr, '月月   /   书页与键盘', 35, 18, 35);
-    text(cr, 'VESPER      ·      暗底 1×     /     亮底 2×     ·     各行程的模拟拍号', 1575, 34, 23, accent);
-    const keys = [
-        [read(-367), '指尖点触'], [work(-255), '编织桌面'], [read(-104), '顺裙'],
-        [work(107968), '撤手'], [read(108128), '起身'], [work(108640), '走动'],
-        [read(1824), '右手夹页'], [read(1852), '翻过书脊'], [read(1900), '落页松手'],
-        [work(70), '左手敲键'], [work(94), '右手接替'], [work(384), '抬眼看屏幕'],
-        [work(108315), '伸腰'], [read(108430), '收起桌子'], [read(109620), '再次阅读'],
-    ];
+    text(cr, detail ? '月月   /   最后一页与最后一行' : '月月   /   坐稳后再召桌', 26, 14, 30);
+    text(cr, `离屏回放    ·    ${detail ? '手部特写  5×' : '桌面实尺  1×'}    /    各行程的模拟拍号`, 1020, 23, 21, accent);
     for (const [i, [f, label]] of keys.entries()) {
-        const small = i < 6;
-        const left = 34 + (small ? i * 382 : (i % 3) * 764);
-        const top = small ? 93 : 450 + Math.floor((i - 6) / 3) * 627;
-        const h = small ? 298 : 569;
-        view(cr, f, [left, top, small ? 373 : 755, h], left + (small ? 157 : 315),
-            top + h - (small ? 22 : 30), small ? 1 : 2, {night: small});
-        text(cr, String(f.step), left + 3, top + h + 9, 19, accent);
-        text(cr, label, left + 103, top + h + 5, 23);
+        const left = 24 + i % columns * width, top = 78 + Math.floor(i / columns) * 338;
+        view(cr, f, [left, top, width - 8, 278], left + (detail ? 233 : 165),
+            top + (detail ? 676 : 261), detail ? 5 : 1, {night: !detail});
+        text(cr, String(f.step), left + 8, top + 288, 20, accent);
+        text(cr, label, left + 103, top + 284, 24);
     }
     cr.$dispose();
-    surface.writeToPNG(directory.get_child(`${name}.png`).get_path());
-    surface.finish();
+    still(surface, detail ? '-hands' : '');
 }
 
 function desk() {
     const read = deskJourney(root, false);
     const work = deskJourney(root, true);
-    if (read(-367).pose.rest.cue !== 'Tap' || work(-255).pose.desk.cue !== 'Top' ||
-        read(1800).pose.desk.motion !== 'TurnPage' || work(384).pose.desk.motion !== 'Review' ||
-        read(108568).pose.travel.clip !== 'Stride' || read(109620).plan.reason !== 'ResumeDesk' ||
-        work(109141).plan.reason !== 'Refreshed' || work(109359).plan.reason !== 'Wander')
+    if (read(-367).pose.rest.cue !== 'Tap' || work(-30).pose.desk.cue !== 'Top' ||
+        read(1800).pose.desk.motion !== 'TurnPage' || work(107894).pose.desk.motion !== 'Review' ||
+        read(107820).pose.desk.motion !== 'CloseBook' || work(108014).pose.desk.cue !== 'Scatter' ||
+        read(108269).pose.rest.cue !== 'Scatter' || read(108568).pose.travel.clip !== 'Stride')
         throw new Error('自主桌前行程与审片镜头不符');
-    const grabs = [deskDrag(read, false), deskDrag(work, true)];
-    deskSheet(read, work);
+    for (const detail of [false, true])
+        deskSheet(read, work, detail);
+    const grabs = sample ? [] : [deskDrag(read, false), deskDrag(work, true)];
 
-    // 两段自主选择从坐稳起对表。只有手部慢放和单独的抓放分支各自对准接触点。
-    const cuts = [[1, -480, 960, 1], [2, 1740, 240, 1], [3, -12, 150, 2],
-        [4, 107820, 1920, 1], [5, -66, 240, 1]];
+    // 只跳过重复使用的时段；最后三秒、两次消散和起身按原速连续回放。
+    const cuts = sample ? [[1, -84, 90, 1], [3, 107820, 210, 1], [3, 108240, 60, 1]]
+        : [[1, -450, 720, 1], [2, 0, 120, 2], [3, 107790, 840, 1], [4, 107820, 180, 1], [5, -66, 240, 1]];
     const action = {Aligning: '就位', Summoning: '召椅', Furnishing: '编织桌具', SittingDown: '顺裙落座',
-        StandingUp: '起身', Stretching: '伸懒腰', Clearing: '撤物', Departing: '转回', Turning: '转身',
+        StandingUp: '起身', Stretching: '伸懒腰', Clearing: '桌物消散', Departing: '转回', Turning: '转身',
         Walking: '走动', Looking: '张望', Idle: '停留', Falling: '松手', Landing: '落地'};
-    const motion = {Reach: '伸手', Scan: '扫读', TurnPage: '翻页', Type: '交替敲键', Review: '看屏幕',
+    const motion = {Reach: '伸手', Scan: '扫读', TurnPage: '翻页', CloseBook: '合书', Type: '交替敲键', Review: '停键核对',
         Release: '收手', Extend: '举臂', Hold: '舒展', Relax: '落臂'};
     const white = [.98, .96, 1];
     const gold = [1, .845, .72];
@@ -332,6 +343,8 @@ function desk() {
         const d = f.pose.desk;
         if (f.activity === 'Held')
             return d.item === 'None' ? '拎起' : '按住';
+        if (f.pose.rest.cue === 'Scatter')
+            return '空椅消散';
         if (close && d.motion === 'Type')
             return ['左食指   F', '右食指   J', '左中指   D', '右中指   K'][Math.floor(d.tick / 24) % 4];
         if (close && d.motion === 'TurnPage')
@@ -340,16 +353,15 @@ function desk() {
         return motion[d.motion] ?? action[f.activity];
     }
     movie(cuts, (cr, t, section) => {
-        const close = section === 3;
+        const close = section === 2 || section === 4;
         const drag = section === 5;
         const sec = Math.abs(Math.floor(t / 60));
         const two = n => String(n).padStart(2, '0');
         const clock = `${t < 0 ? '−' : ''}${two(Math.floor(sec / 60))}:${two(sec % 60)}`;
         for (const [i, at] of [read, work].entries()) {
-            const f = drag ? grabs[i](t) : at(close ? t + (i ? 60 : 1800) : t);
-            const after = t < 108000 ? '跳至 29:57' : t < 108486 ? '半小时后'
-                : f.plan.reason === 'MovementBreak' ? '活动休息' : i ? '重新选择' : '继续阅读';
-            const chapter = ['就位与使用', '跳至 00:29', '手部慢放', after, '交互对照'][section - 1];
+            const f = drag ? grabs[i](t) : at(section === 2 ? t + (i ? 60 : 1800) : t);
+            const after = t < 108000 ? '临近半小时' : t < 108465 ? '半小时后' : '走动休息';
+            const chapter = ['就位与使用', '手部慢放', after, '收手回看', '交互对照'][section - 1];
             const dx = drag ? f.feet.x - grabs[i](0).feet.x : 0;
             const dy = drag ? f.feet.y - grabs[i](0).feet.y : 0;
             const left = i * 800;
@@ -367,7 +379,7 @@ function desk() {
             text(cr, `0${section}    ${chapter}`, left + 30, 638, 23, gold);
             text(cr, caption(f, close), left + 30, 678, 28, white);
             text(cr, '桌面    /    1×', left + 625, 640, 22, white);
-            text(cr, close ? '半速' : '原速', left + 625, 685, 22, gold);
+            text(cr, section === 2 ? '半速' : '原速', left + 625, 685, 22, gold);
         }
         cr.setSourceRGB(.95, .944, .96);
         cr.rectangle(798, 0, 4, H);
@@ -375,19 +387,125 @@ function desk() {
     });
 }
 
-if (mode === 'desk') {
+// 指环只画在左侧审片视图，取自真正送进桌面进程的按下和移动坐标。
+// 同一拍右侧保留桌面实尺，不画手势；走动时跟拍，刻度仍钉在世界坐标。
+function reactions() {
+    const chapters = [
+        ['smile', '读到喜欢的地方', '读完这一行，再翻一页。'],
+        ['nod', '这次做得不错', '停下打字，确认最后的成果。'],
+        ['fold', '先别戳我', '从右边连点，她转向另一边。'],
+        ['walk', '路还没走完', '收稳脚步，回头，再接着走。'],
+        ['page', '记住这一页', '手指夹着书角，等一等再翻。'],
+        ['key', '等我敲完这个键', '扶桌回望，先看回屏幕再落手。'],
+        ['again', '真的够了', '换边连点，抱胸后还不罢休。'],
+        ['drag', '拎起与放手', '从轻提到猛拽，放慢，再拽一次。'],
+        ['catch', '半空中接住', '回望时拎起，松开、接住、再放手。'],
+        ['pause', '半小时到了', '从阅读的第 29 分 58 秒开始。'],
+    ].map(([key, title, sub]) => ({key, title, sub, track: encounter(root, key)}));
+    const white = [.98, .96, 1];
+    const gold = [1, .845, .72];
+    const action = {Idle: '站定', Looking: '张望', Turning: '转身', Walking: '走动',
+        Aligning: '就位', Summoning: '召椅', Furnishing: '摆好桌具', SittingDown: '落座',
+        StandingUp: '起身', Stretching: '伸懒腰', Clearing: '桌物消散', Departing: '准备走动',
+        Held: '拎起', Falling: '下落', Landing: '落地'};
+    const desk = {Reach: '伸手', Scan: '阅读', TurnPage: '翻页', CloseBook: '合书', Type: '打字',
+        Review: '核对', Release: '收手'};
+    const feeling = {Smile: '微微一笑', Nod: '满意地点头', Fold: '抱胸别过头', Bookmark: '停页抬头',
+        HandsOff: '撤手扶桌', Struggle: '挣扎', Limp: '脱力'};
+    function caption({activity, pose}) {
+        const q = pose.reaction;
+        if (pose.unfold.clip !== 'None')
+            return '离座';
+        if (q.shake)
+            return '无语地摇头';
+        if (q.kind === 'LookBack')
+            return q.tick < 30 ? '减速收步' : q.tick < 108 ? '停稳回望' : '重新起步';
+        return feeling[q.kind] ?? desk[pose.desk.motion] ?? action[activity];
+    }
+
+    // 九个原尺寸小图，独立于编码，不把一整幅高分辨率分镜塞进传输通道。
+    const stills = [[0, 144, '微笑'], [1, 164, '点头'], [2, 188, '抱胸'],
+        [3, 183, '收步'], [4, 163, '停页'], [5, 186, '扶桌'],
+        [6, 302, '摇头'], [7, 188, '挣扎'], [7, 315, '脱力']];
+    const sheet = new Cairo.ImageSurface(Cairo.Format.RGB24, 1280, 1100);
+    const ctx = new Cairo.Context(sheet);
+    ctx.setSourceRGB(.95, .944, .96);
+    ctx.paint();
+    text(ctx, '月月    /    忙里偷闲', 26, 14, 30);
+    text(ctx, '离屏回放     ·     桌面实尺    1×', 953, 23, 21, accent);
+    for (const [i, [chapter, t, label]] of stills.entries()) {
+        const f = chapters[chapter].track[t].frame;
+        const left = 24 + i % 3 * 414, top = 78 + Math.floor(i / 3) * 338;
+        view(ctx, f, [left, top, 404, 278], left + 188, top + 264, 1, {night: true});
+        text(ctx, String(chapter + 1).padStart(2, '0'), left + 8, top + 288, 20, accent);
+        text(ctx, label, left + 54, top + 284, 24);
+    }
+    ctx.$dispose();
+    still(sheet);
+
+    let cursor, label;
+    movie(chapters.map((scene, i) => [i, 0, scene.track.length, 1]), (cr, t, i) => {
+        const {key, title, sub, track} = chapters[i];
+        const {frame: f, input} = track[t];
+        const carry = key === 'drag' || key === 'catch';
+        const scale = key === 'catch' ? 1.37 : key === 'drag' ? 1.7 : 2.6;
+        const dx = f.feet.x - track[0].frame.feet.x;
+        const dy = f.feet.y - track[0].frame.feet.y;
+        const x = 512 + (carry ? dx * scale : 0);
+        const y = 776 + dy * scale;
+        const ruler = key === 'walk' || key === 'pause';
+        view(cr, f, [0, 0, 1060, H], x, y, scale, {floor: 776, ruler});
+        if (t === 0)
+            cursor = null;
+        if (input)
+            cursor = ['Down', 'Move'].includes(input[0]) ? input : null;
+        if (cursor) {
+            cr.arc(x + (cursor[1] - f.feet.x) * scale, y + (cursor[2] - f.feet.y) * scale,
+                12, 0, Math.PI * 2);
+            cr.setLineWidth(5);
+            cr.setSourceRGBA(...white, .9);
+            cr.strokePreserve();
+            cr.setSourceRGB(...accent);
+            cr.setLineWidth(2.5);
+            cr.stroke();
+        }
+        text(cr, String(i + 1).padStart(2, '0'), 52, 33, 32, accent);
+        text(cr, title, 119, 31, 34);
+        text(cr, '月月    ·    VESPER', 52, 821, 23);
+        text(cr, ruler ? '跟拍     /     每格 10 像素' : sub, 337, 821, 23, quiet);
+        text(cr, '原速', 956, 821, 23, accent);
+
+        // 纵向严格保持实际离地高度。快速横甩时右栏取跟拍，左栏为固定机位。
+        view(cr, f, [1060, 0, 540, H], 1316, 696 + dy, 1, {night: true, floor: 696});
+        text(cr, '桌面实尺    /    240 像素', 1110, 48, 24, gold);
+        // 原地轻点由指环表示，离地才将动作说明改为“拎起”。
+        if (t === 0 || f.activity !== 'Held' || !f.grounded)
+            label = caption(f);
+        text(cr, label, 1110, 103, 34, white);
+        if (ruler)
+            text(cr, sub, 1110, 164, 23, white);
+        text(cr, '离屏回放    ·    60 Hz', 1110, 818, 22, white);
+        cr.setSourceRGB(...gold);
+        cr.rectangle(1110, 772, 440 * (t + 1) / track.length, 3);
+        cr.fill();
+    });
+}
+
+if (mode === 'reactions') {
+    reactions();
+} else if (mode === 'desk') {
     desk();
 } else if (mode === 'rest') {
     rest();
 } else {
     // 固定剪辑点。如果行程已改，不能把别的动作标成这一组镜头。
-    for (const [step, clip, direction] of [[1541, 'TurnOut', -1], [1593, 'Stride', -1],
-        [1875, 'TurnIn', -1], [2031, 'TurnOut', 1], [2083, 'Stride', 1], [2293, 'TurnIn', 1]]) {
+    for (const [step, clip, direction] of [[2511, 'TurnOut', -1], [2563, 'Stride', -1],
+        [2809, 'TurnIn', -1], [2926, 'TurnOut', 1], [2978, 'Stride', 1], [3116, 'TurnIn', 1]]) {
         const travel = frames[step - 1].pose.travel;
         if (travel.clip !== clip || travel.direction !== direction || travel.phase !== 0)
             throw new Error(`第 ${step} 步与预览剪辑不符，请核对行程`);
     }
-    sheet('侧身行走与转身', [[1520, '站立'], [1557, '换重心'], [1593, '起步'], [1617, '左行'], [1653, '摆臂'],
-        [2050, '转向右侧'], [2107, '右行'], [2125, '过脚'], [2314, '转回'], [seated.step, '坐稳']]);
-    movie([[1, 1486, 900, 1], [2, 1523, 210, 2], [3, 2117, 240, 2]], shot);
+    sheet('侧身行走与转身', [[2490, '站立'], [2527, '换重心'], [2563, '起步'], [2587, '左行'], [2623, '摆臂'],
+        [2945, '转向右侧'], [3002, '右行'], [3020, '过脚'], [3137, '转回'], [seated.step, '坐稳']]);
+    movie([[1, 2456, 780, 1], [2, 2493, 210, 2], [3, 2960, 240, 2]], shot);
 }

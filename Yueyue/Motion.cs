@@ -13,8 +13,11 @@ public sealed partial class Simulation
     {
         public TimeSpan Start, SampleTime;
         public Vector2 Grip, UnclampedFeet, Sample, Speed;
-        public float Travel, FastTravel;
-        public bool CanTap, Lifted, Rough;
+        public (Vector2 Oldest, Vector2 Middle, Vector2 Latest) Positions;
+        public Vector2 Sway;
+        public float FastTravel, Trail;
+        public int RoughAt, ResistUntil, Effort;
+        public bool CanTap, Moved, Lifted, Rough;
     }
 
     private Drag drag;
@@ -26,6 +29,7 @@ public sealed partial class Simulation
             drag = new Drag
             {
                 Start = input.At, SampleTime = input.At, Sample = feet, UnclampedFeet = feet,
+                Positions = (feet, feet, feet),
                 Grip = input.Position - feet, CanTap = OnFloor && !Interrupted,
                 Lifted = desk.Floor - feet.Y > .07f * Size
             };
@@ -35,8 +39,8 @@ public sealed partial class Simulation
             Begin(Held);
         }
         if (activity != Held) return;
-        if (input.Kind is Pointer.Move or Pointer.Up) FollowHand(input);
-        if (input.Kind is Pointer.Up or Pointer.Cancel) Release(input);
+        if (input.Kind == Pointer.Move) FollowHand(input);
+        else if (input.Kind is Pointer.Up or Pointer.Cancel) Release(input);
     }
 
     private void FollowHand(Input input)
@@ -51,23 +55,33 @@ public sealed partial class Simulation
         }
         drag.UnclampedFeet = next;
         feet = Constrain(next);
-        if (!drag.Lifted && desk.Floor - feet.Y > .07f * Size)
+        drag.Lifted |= desk.Floor - feet.Y > .07f * Size;
+        if (drag.CanTap && (drag.Lifted || distance >= TapRadius))
         {
-            drag.Lifted = true;
-            ReactToLift();
+            // 不再是按住原姿的轻点。沿地面拖动也要放弃警告和待收的步子。
+            Detach();
+            if (gripExit?.Walk is not null) feet = Constrain(next);
         }
 
         // 拖动时位置跟手，手势识别过滤小范围抖动。松手仍须计入末段停顿。
-        float threshold = drag.Travel == 0 ? TapRadius : .045f;
+        float threshold = drag.Moved ? .045f : TapRadius;
         if (distance < threshold && input.Kind == Pointer.Move) return;
         // 贴边仍能识别拖动，但超出边界的那段不能凭空变成甩速。
         var delta = (feet - Constrain(drag.Sample)) / Size;
         float seconds = (float)(input.At - drag.SampleTime).TotalSeconds;
         drag.Sample = next;
         drag.SampleTime = input.At;
-        drag.Travel += distance;
-        drag.FastTravel = MathF.Max(0, drag.FastTravel + distance - 3 * seconds);
-        if (drag.FastTravel > .6f) MarkRough();
+        drag.Moved = true;
+        // 只计实际移动中过快的那一段；有界的近程记忆不让长途拖动积攒几分钟的挣扎。
+        drag.FastTravel = Math.Clamp(drag.FastTravel * MathF.Exp(-3 * seconds) +
+            delta.Length() - 3 * seconds, 0, .75f);
+        // 已经被猛晃过的同一手更敏感，但缓拖（每秒不超过三个身高）不会重新蓄力。
+        if (drag.FastTravel > (drag.Rough ? .45f : .6f))
+        {
+            // 第一把就可能直达角落，不能等下一次 Move。仅松手时才判定的甩动不占用额外余量。
+            MarkRough();
+            if (input.Kind == Pointer.Move) feet = Constrain(next);
+        }
 
         // 猛晃的路程不会抵消，但甩速只取最近的有向位移，静止后自然衰减。
         const float tau = .06f;
@@ -77,22 +91,60 @@ public sealed partial class Simulation
 
     private void MarkRough()
     {
+        drag.ResistUntil = age + Hz / 2;
         if (drag.Rough) return;
         drag.Rough = true;
+        drag.RoughAt = age;
         interactions = interactions with { Roughs = interactions.Roughs + 1 };
-        Upset();
+        displeasure = 1;
+    }
+
+    private const int EffortTicks = 24;
+    private void TickGrip()
+    {
+        // 取最近三拍的实际位移再限幅。24–30 Hz 上报的一次移动跨两三拍，
+        // 若把它当作一拍急拖、两拍静止，饱和后摆幅会缩水。甩速仍单独按事件时间算。
+        var v = (feet - drag.Positions.Oldest) / Size * (Hz / 3f);
+        drag.Positions = (drag.Positions.Middle, drag.Positions.Latest, feet);
+        // 以身高换算原片 925 / 650 mm/s 的惯性尺度。向右拖时脚偏左，往下拖时裙摆上扬。
+        drag.Sway.X = float.Lerp(drag.Sway.X, -MathF.Tanh(v.X * 2.03f), 1 - MathF.Exp(-Dt / .108f));
+        drag.Sway.Y = float.Lerp(drag.Sway.Y, MathF.Tanh(v.Y * 2.9f), 1 - MathF.Exp(-Dt / .125f));
+        drag.Trail = float.Lerp(drag.Trail, drag.Sway.X, 1 - MathF.Exp(-Dt / .112f));
+        if (!drag.Rough) return;
+        // 离桌、转正或上次松手尚未收势时照常跟手、累计惯性，但不能提前播完挣扎起势。
+        // 最后一拍转正才接上拎起首姿；松手无论在哪一拍都直接进入物理。
+        if (unfold != default || gripExit != null)
+        {
+            drag.RoughAt = age;
+            drag.ResistUntil = Math.Max(drag.ResistUntil, age + EffortTicks);
+            return;
+        }
+        drag.Effort = Math.Clamp(drag.Effort + (age <= drag.ResistUntil ? 1 : -1), 0, EffortTicks);
+    }
+
+    private Reaction DragReaction
+    {
+        get
+        {
+            float u = drag.Effort / (float)EffortTicks;
+            var kind = drag.Effort == 0 && age > drag.ResistUntil ? ReactionKind.Limp : ReactionKind.Struggle;
+            return new(kind, age - drag.RoughAt, Effort: u * u * (3 - 2 * u), Sway: drag.Sway, Trail: drag.Trail);
+        }
     }
 
     private void Release(Input input)
     {
+        // Up 自己也可能是猛拽或甩出。先记住此刻真正显示的身体；前两拍仍是普通站姿。
+        if (drag.Rough && unfold == default && gripExit == null && age - drag.RoughAt >= 2)
+            gripExit = new(DragReaction, 0);
+        if (input.Kind == Pointer.Up) FollowHand(input);
         ReleaseKind kind = ReleaseKind.Place;
         drag.Lifted |= desk.Floor - feet.Y > .07f * Size;
         if (input.Kind == Pointer.Cancel) kind = ReleaseKind.Cancel;
-        else if (drag.CanTap && !drag.Lifted && drag.Travel < TapRadius && (input.At - drag.Start).TotalSeconds < .28)
+        else if (drag.CanTap && !drag.Lifted && (input.At - drag.Start).TotalSeconds < .28)
         {
             kind = ReleaseKind.Tap;
             feet.Y = desk.Floor;
-            ReactToTap();
         }
         else if (drag.Speed.Length() > 3.3f)
         {
@@ -108,11 +160,15 @@ public sealed partial class Simulation
         StopAtEdges();
         if (!OnFloor || velocity.Y < 0) Begin(Falling);
         else TouchDown();
+        // 以恢复后的活动和相位判定打扰，不能在 Held 上抽签。松手后若已经脱离则物理优先。
+        if (kind == ReleaseKind.Tap) ReactToTap(input.Position.X);
+        else if (activity != paused.Activity || age != paused.Age) CancelReaction();
     }
 
     private void TickMotion()
     {
-        if (activity == Falling)
+        if (activity == Held) TickGrip();
+        else if (activity == Falling)
         {
             velocity.Y += 9 * Size * Dt;
             feet = Constrain(feet + velocity * Dt);
@@ -132,7 +188,8 @@ public sealed partial class Simulation
 
     private void StopAtEdges()
     {
-        if ((feet.X <= MinX && velocity.X < 0) || (feet.X >= MaxX && velocity.X > 0)) velocity.X = 0;
+        var (left, right) = MotionBounds;
+        if ((feet.X <= left && velocity.X < 0) || (feet.X >= right && velocity.X > 0)) velocity.X = 0;
         if ((OnFloor && velocity.Y > 0) || (feet.Y <= MinY && velocity.Y < 0)) velocity.Y = 0;
     }
 
@@ -140,6 +197,11 @@ public sealed partial class Simulation
     {
         if (velocity.X != 0) Begin(Sliding);
         else if (drag.Lifted || interactions.LastRelease == ReleaseKind.Toss) Begin(Landing, LandingSteps);
-        else ResumeAfterDrop();
+        else
+        {
+            // 直接放回或工作区抬高触地，都可能不经缓冲立即接回步态。
+            ResumeAfterDrop();
+            if (!CanSettleGrip) gripExit = null;
+        }
     }
 }

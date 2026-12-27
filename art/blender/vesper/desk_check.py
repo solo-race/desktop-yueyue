@@ -65,7 +65,8 @@ def _seams(take, sitting, standing):
     deltas = []
     for clip in ('BookReach', 'ComputerReach'):
         take.pose(clip, 0)
-        deltas.append(_match(take, sitting, clip))
+        with desktop.sit_reference(take.stage):
+            deltas.append(_match(take, sitting, clip))
     for tick in (0, 180):
         take.pose('Stretch', tick)
         deltas.append(_match(take, standing, ('Stretch', tick)))

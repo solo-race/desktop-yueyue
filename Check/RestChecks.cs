@@ -7,11 +7,11 @@ static partial class Checks
 {
     private static void ChairRest()
     {
-        // 旧版 seed=27 在此工作区第 2500 拍决定休息，坐稳时抽到 425 拍。
+        // 取消到达抽签后，seed=27 在此工作区第 3315 拍决定休息，坐稳时抽到 469 拍。
         // 多出的动作只占时间，不得改变决策或借用行为随机数。
         var area = new Workspace(0, 0, 720, 720);
         var t = new Trial(size: 240, desk: area);
-        t.Steps(2499, f => t.Expect(f.Plan.Intent != Intent.Rest && f.Pose.Rest == default, "过早进入休息"));
+        t.Steps(3314, f => t.Expect(f.Plan.Intent != Intent.Rest && f.Pose.Rest == default, "过早进入休息"));
         t.Steps(1);
         var start = t.State;
         var batched = new Trial(size: 240, desk: area);
@@ -67,7 +67,7 @@ static partial class Checks
         Clip(Summoning, 108, RestClip.Summon, 0, 0);
         t.Expect(cue == events.Length && elapsed == 0, "余光未散就开始落座");
         Clip(SittingDown, 225, RestClip.Sit, 1, 1);
-        Clip(Seated, 425, RestClip.Sit, 90, 0);
+        Clip(Seated, 469, RestClip.Sit, 90, 0);
         Clip(StandingUp, 225, RestClip.Sit, 90, -1);
         Clip(Departing, 30, RestClip.Align, 12, -1);
         t.Expect(t.State.Activity == Idle && t.State.Plan == new Plan(Intent.Idle, Reason.Rested) &&
@@ -93,7 +93,7 @@ static partial class Checks
             Trial NearEdge()
             {
                 var t = new Trial(size: 240, desk: new Workspace(0, 0, 720, 720));
-                t.Steps(2499);
+                t.Steps(3314);
                 t.Sim.SetWorkspace(area);
                 float start = t.State.Feet.X;
                 t.Steps(1);
@@ -115,7 +115,7 @@ static partial class Checks
             var mark = t.State.Feet;
             t.Expect(mark.X == before.Plan.TargetX && t.State.Plan.TargetX is null &&
                 mark.X >= area.Left + 96 && mark.X <= area.Left + area.Width - 108, "没有给椅背和魔法留位置");
-            t.Steps(30 + 108 + 225 + 425, f => t.Expect(f.Feet == mark, "就位后移脚"));
+            t.Steps(30 + 108 + 225 + 469, f => t.Expect(f.Feet == mark, "就位后移脚"));
             t.Expect(t.State.Activity == StandingUp && t.State.Progress == 0, "为椅子让位改变了休息抽签");
 
             t = NearEdge();

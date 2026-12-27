@@ -1,5 +1,5 @@
 import Cairo from 'cairo';
-import {token, thread, spark, light, mix, reveal, GOLD, SILVER} from './spell.js';
+import {token, thread, spark, light, mix, reveal, scatter, stardust, GOLD, SILVER} from './spell.js';
 
 const TAU = 2 * Math.PI;
 // 离座按原顺裙的一基帧号，79–90 同姿。指尖转得快的地方多留几拍。
@@ -9,10 +9,37 @@ function reachFrame(motion, n) {
     return motion === 'Reach' ? n : motion === 'Release' ? 30 - n : 30;
 }
 
+// 被拎离桌面：第一拍沿用刚才的身体，不带桌具和按键遮挡。若已扶桌或抬头，
+// 在原来的 18 拍里就近走回这只手的起点，再收臂、起身。不靠上一张纹理续播。
+export function withdraw({origin, elapsed}) {
+    const book = origin.kind === 'Bookmark';
+    if (!book && origin.kind !== 'HandsOff')
+        return {lead: 0, pose: elapsed === 0 ? origin : null}; // 微笑、点头没有挪动指腹
+    const n = origin.tick >> 1;
+    // 夹页第 22 帧、离键第 25 帧已经到位，略过停留。已向回转则不再倒走。
+    const returning = n >= (book ? 38 : 52);
+    const start = returning ? n : Math.min(n, book ? 22 : 25);
+    const end = returning ? (book ? 61 : 93) : 0;
+    const count = Math.ceil(Math.abs(end - start) / (book ? 5 : 7));
+    const close = origin.shake >= 15 && origin.shake <= 168 ? 1 : 0;
+    const lead = close + count;
+    if (!elapsed)
+        return {lead, pose: origin};
+    if (elapsed <= close) // 空洞眼先在原片 176 帧的闭眼姿交还正常眼
+        return {lead, pose: {...origin, shake: 169}};
+    if (elapsed >= lead)
+        return {lead, pose: null};
+    const tick = 2 * Math.round(mix(start, end, (elapsed - close) / count));
+    return {lead, pose: {...origin, tick, shake: 0}};
+}
+
 // 从姿态接口取局部 60 Hz 拍，不能用边界可能被跳过的 activity 或宿主时间。
 // 两种伸手片都以 Sit:90 开始，以各自循环的第一个姿势结束。
-export function deskPose(clips, {desk, deskExit}) {
-    const {motion, tick, source, elapsed} = deskExit ?? desk;
+export function deskPose(clips, {desk, deskExit}, lead = 0) {
+    const {motion: action, tick, source} = deskExit ?? desk;
+    // 最后一次翻动由同一只手合上封面。真拎走时也从相同的手势脱离。
+    const motion = action === 'CloseBook' ? 'TurnPage' : action;
+    const elapsed = deskExit ? Math.max(0, deskExit.elapsed - lead) : 0;
     if (motion === 'None')
         return null;
     const n = Math.floor(tick / 2);
@@ -36,7 +63,7 @@ export function deskPose(clips, {desk, deskExit}) {
 
     // 脱离第 0 拍仍是上面的原姿。随后只用身体片，纸页、按键和召唤不重放。
     // 过脊、抬头时先就近收回到循环接缝，再反向收手，18 拍接回原换脚片。
-    if (elapsed >= 18)
+    if (elapsed >= 18 - lead)
         return null;
     let close = 0;
     if (motion === 'TurnPage' && n) {
@@ -54,22 +81,10 @@ export function deskPose(clips, {desk, deskExit}) {
     const lap = close + arms;
     if (arms && elapsed <= lap)
         return reach[Math.round(hand * (lap - elapsed) / arms)];
-    const u = (RISE.length - 1) * (elapsed - lap) / (18 - lap);
+    const u = (RISE.length - 1) * (elapsed - lap) / (18 - lead - lap);
     const i = Math.floor(u);
     const sit = Math.round(mix(RISE[i], RISE[i + 1], u - i));
     return clips.Sit[sit - 1];
-}
-
-// 和实模相同的两段让位：顺裙时避开裙撑，抬腕后才把桌沿收到身前。
-function retreat({clip, frame}, {motion, tick}) {
-    if (clip !== 'Sit')
-        return 1;
-    const ease = (a, b, x) => {
-        const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-        return t * t * (3 - 2 * t);
-    };
-    const hand = motion === 'None' ? 0 : 2 * reachFrame(motion, Math.floor(tick / 2));
-    return .7 * ease(76, 40, frame) + .3 * ease(36, 20, hand);
 }
 
 function contact({crop: [x, y, w]}, plate, patch, {motion, tick}) {
@@ -77,7 +92,7 @@ function contact({crop: [x, y, w]}, plate, patch, {motion, tick}) {
     // 否则静止的纸面和键帽仍然会挡住指腹。
     const pixels = plate.get_data();
     const src = patch.get_data();
-    // 36 拍桌沿停下，指尖尚未碰到物品。先让投影随手腕落下，
+    // 36 拍开始有接触片，指尖尚未碰到物品。先让投影随手腕落下，
     // 50 拍起完整替换，早于第一处手指遮挡。收手时同路返回。
     const weight = Math.min(1, (reachFrame(motion, Math.floor(tick / 2)) - 17) / 8);
     for (let row = 0; row < 80; row++) {
@@ -93,28 +108,80 @@ function contact({crop: [x, y, w]}, plate, patch, {motion, tick}) {
 }
 
 // 两张片含同一张桌。按预乘透明度混合，不叠画两遍桌脚或接触阴影。
-function blend(pixels, other, t) {
-    for (let i = 0; i < pixels.length; i += 4) {
+function blend(pixels, other, t, start = 0, end = pixels.length) {
+    for (let i = start; i < end; i += 4) {
         const a = pixels[i + 3] * (1 - t);
         const b = other[i + 3] * t;
+        pixels[i + 3] = Math.round(a + b);
         if (!a && !b)
             continue;
         for (let j = i; j < i + 3; j++)
             pixels[j] = Math.round((a * pixels[j] + b * other[j]) / (a + b));
-        pixels[i + 3] = Math.round(a + b);
     }
     return pixels;
 }
 
-export function furniture(atlas, {desk, rest}, patch, origin, previous) {
+// 最后一页连同封板一起过脊。用原翻页裁片的轮廓、捏角和指缝，不另画一张
+// 穿过手的矩形。只在摊开的书下面露出空桌；右侧另一本书始终不动。
+function closeBook({Desk, crop: [cx, cy, w]}, pixels, tick) {
+    const ramp = (start, end, value = tick) => Math.min(1, Math.max(0, (value - start) / (end - start)));
+    const lift = ramp(24, 48);
+    const land = ramp(60, 76);
+    const cloth = ramp(20, 36);
+    if (!cloth)
+        return pixels;
+    const empty = Desk.get_data();
+    const corner = 1 - ramp(96, 106);
+    for (let y = 304; y < 362; y++) {
+        // 书脊从远端 (220,350) 斜向近端 (250,355)，露出桌面的边缘跟着手移动。
+        const spine = mix(220, 250, ramp(350, 355, y));
+        const edge = mix(176, spine + 4, lift);
+        for (let x = 176; x < 294; x++) {
+            const i = 4 * ((y - cy) * w + x - cx);
+            const onBook = x >= 220 && x <= 288;
+            // 书衣随原片的明暗和印花。让夹住的一角和远沿保持相连，松指后才放平。
+            if (y < 348 || (onBook && y < 351)) {
+                pixels[i] *= 1 - .34 * cloth;
+                pixels[i + 1] *= 1 - .7 * cloth;
+                pixels[i + 2] *= 1 - .53 * cloth;
+                if (y < 348)
+                    pixels[i + 3] *= corner;
+                continue;
+            }
+            const t = x < spine ? Math.max(land, ramp(x, x + 4, edge)) : land;
+            if (!t)
+                continue;
+            // 取右侧相距 94 px 的合订本，书底不动，近沿压低三行接上原片指腹。
+            const rim = 355 - Math.max((250 - x) * .12, (x - 250) * .04);
+            if (onBook && y < rim + 6) {
+                const row = Math.floor((362 - y) / 3);
+                const src = i + (94 - row * w) * 4;
+                for (let k = 0; k < 4; k++)
+                    empty[i + k] = pixels[src + k];
+                empty[i + 3] = Math.min(empty[i + 3], pixels[i + 3]);
+                if (y < rim) {
+                    empty[i] *= .84;
+                    empty[i + 1] *= .57;
+                    empty[i + 2] *= .7;
+                }
+            } else if (empty[i + 3]) {
+                // 保留身体投在桌沿的阴影，取书下方同一列的光照。
+                const j = i + (362 - y) * w * 4;
+                for (let k = 0; k < 3; k++)
+                    empty[i + k] = Math.max(0, empty[i + k] + pixels[j + k] - empty[j + k]);
+            }
+            blend(pixels, empty, t * ramp(176, 183, x) * ramp(294, 288, x), i, i + 4);
+        }
+    }
+    return pixels;
+}
+
+export function furniture(atlas, {desk}, patch, origin, previous) {
     const {item, cue, amount} = desk;
     if (item === 'None')
         return null;
     const model = atlas.desk;
-    const away = retreat(rest, desk);
-    const dx = away * model.slide[0];
-    const dy = away * model.slide[1];
-    const result = {...desk, ...origin, dx, dy, model, crown: atlas.chair.crown};
+    const result = {...desk, ...origin, model, crown: atlas.chair.crown};
     if (cue === 'Relay')
         return result;
 
@@ -123,21 +190,30 @@ export function furniture(atlas, {desk, rest}, patch, origin, previous) {
     const rail = model.rail[0][1];
     const edge = cue === 'Legs' ? mix(model.legs[0][1] + 16, rail, amount)
         : cue === 'Top' ? mix(rail, model.top[1] - 30, amount) : null;
+    const cover = item === 'Book' && (desk.motion === 'Release' || cue === 'Scatter') ? 120
+        : desk.motion === 'CloseBook' ? desk.tick & ~1 : 0;
     let pixels;
     if (previous?.item === item && previous.cue === cue && previous.amount === amount &&
-        previous.patch === patch) {
+        previous.patch === patch && previous.cover === cover) {
         pixels = previous.layer.pixels;
+        result.motes = previous.motes;
     } else if (edge !== null) {
         pixels = reveal({pixels: model.Desk, crop: model.crop}, edge);
     } else if (cue === 'Item') {
         pixels = amount === 0 ? model.Desk : amount === 1 ? model[item]
             : blend(model.Desk.get_data(), model[item].get_data(), amount);
     } else {
-        pixels = patch ? contact(model, model[item], patch, desk) : model[item];
+        pixels = patch ? contact(model, model[item], patch, desk)
+            : cover || cue === 'Scatter' ? model[item].get_data() : model[item];
+        if (cover)
+            pixels = closeBook(model, pixels, cover);
+        if (cue === 'Scatter')
+            result.motes = scatter(pixels, model.crop, amount);
     }
+    result.cover = cover;
     result.edge = edge;
     result.patch = patch;
-    result.layer = {x: x + (dx + cx) * scale, y: y + (dy + cy) * scale,
+    result.layer = {x: x + cx * scale, y: y + cy * scale,
         sx: scale, sy: scale, width, height, pixels};
     return result;
 }
@@ -157,22 +233,22 @@ function relay(cr, [x, y], [u, v], t) {
     token(cr, at(t), .55 * Math.min(1, 4 * t), t * TAU);
 }
 
-// 前景只接力编织和回收。坐稳后不画虚拟键光、纸页或伸腰标记。
+// 引线、前景和指腹接触裁片都只用身体原图坐标，不再为顺裙移动桌沿。
 export function drawDesk(cr, desk) {
     if (!desk || desk.cue === 'Ready')
         return;
-    const {cue, amount: t, model, edge, dx, dy} = desk;
+    const {cue, amount: t, model, edge} = desk;
     const {legs, rail, top: [x, y]} = model;
     cr.save();
     cr.translate(desk.x, desk.y);
     cr.scale(desk.scale, desk.scale);
     cr.setLineJoin(Cairo.LineJoin.ROUND);
     cr.setLineCap(Cairo.LineCap.ROUND);
-    if (cue === 'Relay') {
-        relay(cr, desk.crown, [legs[3][0] + dx, legs[3][1] + dy], t);
-    }
-    cr.translate(dx, dy);
-    if (cue === 'Legs') {
+    if (cue === 'Scatter') {
+        stardust(cr, desk.motes);
+    } else if (cue === 'Relay') {
+        relay(cr, desk.crown, legs[3], t);
+    } else if (cue === 'Legs') {
         for (const [i, [a, b]] of legs.entries()) {
             const v = Math.min(b, edge);
             const column = z => mix(a, rail[i][0], (b - z) / (b - rail[i][1])) +

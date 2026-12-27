@@ -1,4 +1,5 @@
 """Transparent desktop sprites at the existing gait's physical scale."""
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 from math import cos, pi, radians, sin
@@ -23,6 +24,27 @@ from .sitting import Seated
 # The horns extend above the original hair silhouette. Move the floor, not
 # the scale: the projected distance of a loaded shoe is part of the protocol.
 GROUND = 562
+
+
+@contextmanager
+def sit_reference(stage):
+    """Compare to the pre-profile Sit keys only. Render the selected profile."""
+    from .profile import DEPTH, TONE
+
+    head = stage.face
+    if DEPTH not in head:
+        yield
+        return
+    assert head[DEPTH] == head[TONE] == 1.
+    try:
+        head[DEPTH] = head[TONE] = 0.
+        head.update_tag()
+        bpy.context.view_layer.update()
+        yield
+    finally:
+        head[DEPTH] = head[TONE] = 1.
+        head.update_tag()
+        bpy.context.view_layer.update()
 
 
 def prepare(model):
@@ -235,9 +257,10 @@ def rest(inputs, out, reuse_sit=None):
         g = Seated(stage.soles, 'rest', phase)
         stage._look(g)
         expression(stage.scene, ease(.665, .715, phase)*ease(.78, .725, phase))
-        for name, ob in live.items():
-            np.testing.assert_allclose(_world(ob), _key(baked[name], i)*1000,
-                                       rtol=0, atol=.001, err_msg=f'{name} @ {i+7}')
+        with sit_reference(stage):
+            for name, ob in live.items():
+                np.testing.assert_allclose(_world(ob), _key(baked[name], i)*1000,
+                                           rtol=0, atol=.001, err_msg=f'{name} @ {i+7}')
         for ob, (mesh, _) in stage.parts.items():
             mesh.vertices.foreach_set('co', _key(baked[ob.name], i).ravel())
             mesh.update()

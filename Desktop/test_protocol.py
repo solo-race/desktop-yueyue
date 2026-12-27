@@ -155,12 +155,14 @@ class Protocol(unittest.TestCase):
         # 同种子、同时间：程序提示只在决策时加权，缺省即无提示，不沿用上一行。
         plain = request(250_000)
         hint = request(250_000, workHint=True)
+        before = 5438 // 15  # 第 5438 拍作选择，每行推进 15 拍。
         reading = self.replay([plain] * 560)
         self.assertEqual(reading, self.replay([request(250_000, workHint=False)] * 560))
-        self.assertEqual(reading, self.replay([hint] * 360 + [plain] * 200))
+        self.assertEqual(reading, self.replay([hint] * before + [plain] * (560 - before)))
         working = self.replay([hint] * 560)
-        self.assertEqual(working, self.replay([plain] * 360 + [hint] + [plain] * 199))
-        self.assertEqual(reading[:360], working[:360])
+        self.assertEqual(working, self.replay([plain] * before + [hint] + [plain] * (559 - before)))
+        self.assertEqual(reading[:before], working[:before])
+        self.assertEqual(working[before]["plan"]["reason"], "WorkHint")
         for frames, intent, reason, item, activity, motion in (
                 (reading, "Read", "Bored", "Book", "Reading", "TurnPage"),
                 (working, "Work", "WorkHint", "Computer", "Working", "Type")):
@@ -190,9 +192,43 @@ class Protocol(unittest.TestCase):
                 self.assertEqual(f["pose"]["rest"], NO_REST)
                 self.assertEqual(f["pose"]["desk"], NO_DESK)
             for elapsed, f in ((0, dragged), (15, mid)):
-                self.assertEqual(f["pose"]["deskExit"], dict(source=activity, motion=motion, tick=tick, elapsed=elapsed))
+                self.assertEqual(f["pose"]["deskExit"],
+                                 dict(source=activity, motion=motion, tick=tick, elapsed=elapsed, origin=None))
             self.assertIsNone(end["pose"]["deskExit"])
             self.assertEqual(dragged["pose"]["unfold"], dict(clip="Sit", frame=90))
+
+    def test_reaction_clock(self):
+        # 同一行内有多次按放，绘制端只收到末帧；抓走当拍跟手，松臂后才起势挣扎。
+        tap = [event(kind, x=630) for kind in ("Down", "Up")]
+        wait = request(250_000)
+        frames = self.replay([
+            request(0, *tap), request(0, *(tap * 2)), request(250_000, *(tap * 2)),
+            *([wait] * 6), request(0, event("Down"), event("Move", x=940, y=370)),
+            wait, request(16_667), wait, request(150_000), wait, request(150_000),
+            request(0, event("Cancel")), wait, request(33_334),
+        ])
+        cue = [f["pose"]["reaction"] for f in frames]
+        self.assertEqual(cue[0]["kind"], "None")
+        self.assertEqual((cue[1]["kind"], cue[1]["side"], cue[1]["tick"]), ("Fold", -1, 0))
+        self.assertEqual((cue[8]["kind"], cue[8]["tick"], cue[8]["shake"]), ("Fold", 100, 5))
+        for i, elapsed in ((9, 0), (10, 15)):
+            self.assertEqual((frames[i]["activity"], frames[i]["feet"]), ("Held", dict(x=940, y=480)))
+            self.assertEqual(frames[i]["pose"]["gripExit"],
+                             dict(origin=cue[8], elapsed=elapsed, walk=None, arrived=False))
+            self.assertEqual((cue[i]["kind"], cue[i]["tick"], cue[i]["effort"]), ("Struggle", 0, 0))
+        self.assertIsNone(frames[11]["pose"]["gripExit"])
+        self.assertEqual((cue[11]["tick"], cue[11]["effort"]), (0, 0))
+        self.assertLess(cue[11]["sway"]["x"], 0)
+        self.assertLess(cue[11]["trail"], 0)
+        self.assertEqual((cue[13]["tick"], cue[13]["effort"]), (24, 1))
+        self.assertGreater(cue[12]["effort"], cue[14]["effort"])
+        self.assertEqual((cue[15]["kind"], cue[15]["effort"]), ("Limp", 0))
+        self.assertIsNone(frames[15]["pose"]["gripExit"])
+        for i, elapsed in ((16, 0), (17, 15)):
+            self.assertEqual((frames[i]["activity"], cue[i]), ("Falling", cue[0]))
+            self.assertEqual(frames[i]["pose"]["gripExit"],
+                             dict(origin=cue[15], elapsed=elapsed, walk=None, arrived=False))
+        self.assertIsNone(frames[18]["pose"]["gripExit"])
 
     def test_replay_and_workspace(self):
         area = dict(x=-1280, y=40, width=1280, height=680)

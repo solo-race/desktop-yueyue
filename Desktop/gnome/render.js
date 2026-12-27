@@ -1,7 +1,7 @@
 import {Atlas, CYCLE} from './atlas.js';
 import {drawTail} from './tail.js';
 import {props, drawSpell} from './spell.js';
-import {deskPose, furniture, drawDesk} from './desk.js';
+import {deskPose, withdraw, furniture, drawDesk} from './desk.js';
 
 // 父节点固定在整数逻辑像素；纹理、尾根和拾取共享同一套亚像素坐标。
 export const WIDTH = 416;
@@ -53,6 +53,97 @@ function expression({blink, eyes, attentive}) {
     return eyes.x < -threshold ? 'left' : eyes.x > threshold ? 'right' : '';
 }
 
+function suspended(clips, {tick, effort, sway, trail}, elapsed = 0) {
+    const f = Math.floor(tick / 2);
+    const roll = -7 * Math.PI / 180 * sway.x;
+    // 起势中松手就近退回。已经悬空则固定最后的手脚相位，边落边卸力，
+    // 到脱力正中姿才眨眼收回空瞳。松手当拍的图和肩角都与手中相同。
+    if (f < clips.Tug.length)
+        return [clips.Tug[f - elapsed], 0, roll * effort * (elapsed ? 1 - elapsed / f : 1)];
+    if (elapsed >= 6)
+        return [clips.Release[elapsed - 6], 0, 0];
+    const remaining = 1 - elapsed / 6;
+    const level = Math.round((6 - elapsed) * effort);
+    if (level) {
+        // 再次猛拽沿用这一手的挣扎节拍，不从刚拎起的姿态重播。
+        const track = clips[`Struggle:${level}`];
+        return [track[f % track.length], 0, roll * remaining];
+    }
+    // 脱力后没有循环动作。衣摆与脚尖只随实际拖动的滞后量偏移。
+    const weight = Math.max(0, 1 - 12 * effort) * remaining;
+    const ix = Math.max(-4, Math.min(4, Math.round(8 * weight * trail)));
+    const iy = Math.max(-2, Math.min(2, Math.round(10 * weight * sway.y)));
+    return [clips.Limp[(iy + 2) * 9 + ix + 4], 0, roll * remaining];
+}
+
+// 抱胸、回望被拎走时只收身体。首拍保留抓点下的实姿，空瞳先交给闭眼帧；
+// 后续可直接按 elapsed 取样，丢帧或半空再抓都不重播警告。
+function withdrawGrip({origin, elapsed, walk, arrived}) {
+    const {kind, tick, shake} = origin;
+    if (!elapsed || (kind !== 'LookBack' && kind !== 'Fold'))
+        return {reaction: origin};
+    // 原片 171、176 帧完全闭眼。连续两拍，30 Hz 上报也能看到交接。
+    const close = shake >= 15 && shake <= 168 ? 2 : 0;
+    if (elapsed <= close)
+        return {reaction: {...origin, shake: elapsed === 1 ? Math.max(159, shake) : 169}};
+    const at = n => ({reaction: {...origin, tick: Math.round(n), shake: 0}});
+    if (!walk) {
+        // 手还在升起就近退回。已经交叉则略过停留，给手腕下落最快的后半程多留几拍。
+        const start = Math.max(tick, 104);
+        const u = (elapsed - close) / (16 - close);
+        return at(tick < 40 ? tick * (1 - u) : start + (204 - start) * u * (1.5 - .5 * u));
+    }
+
+    // 终点只收目光；途中先撤回错开的脚，再接同向转正。离地后不再累计步幅。
+    const turn = arrived ? 7 : 9;
+    if (elapsed >= turn)
+        return {travel: {...walk, clip: 'TurnIn', phase: (elapsed - turn) / (22 - turn)}};
+    const u = (elapsed - close) / (7 - close);
+    if (arrived) {
+        const start = Math.max(tick, 86);
+        return at(tick < 34 ? tick * (1 - u) : start + (119 - start) * u);
+    }
+    if (elapsed >= 7)
+        return {travel: {...walk, clip: 'PlantLeft', phase: (elapsed - 7) / 2}};
+    if (tick >= 124) {
+        // 已迈出第一步：从同一只脚、同一相位收回，逐步消去斜跨的肩心偏移。
+        const weight = (7 - elapsed) / 6;
+        return {travel: {...walk, phase: walk.phase * weight}, weight};
+    }
+    if (tick >= 108 && elapsed === 1)
+        return at(Math.min(tick, 112)); // 还在抬脚，先放低鞋尖，再收回到过脚位。
+    return at(12 + (Math.min(tick, 30) - 12) * (1 - u));
+}
+
+function reactionSample({clips, poses}, {pose, plan, feet}, reaction) {
+    const travel = pose.gripExit?.walk ?? pose.travel;
+    const desk = pose.deskExit ?? pose.desk;
+    const {kind, tick, side, shake} = reaction;
+    let key = kind;
+    let n = Math.floor(tick / 2);
+    if (kind === 'Struggle' || kind === 'Limp')
+        return suspended(clips, reaction, pose.gripExit?.elapsed);
+    if (kind === 'Fold') {
+        key = `Fold:${side}`;
+    } else if (kind === 'LookBack') {
+        // 到终点才停定时只回望，不再向前错步。给按住时的轻微抖动留出余量；
+        // 途中停点距离终点至少有半步。刹步和重新迈步逐拍采样。
+        const arrived = pose.gripExit?.arrived ?? Math.abs(feet.x - plan.targetX) < .08 * 240;
+        key = `${arrived ? 'Arrived' : 'LookBack'}:${travel.direction}`;
+        n = tick;
+    } else if (kind === 'Bookmark') {
+        key = `Bookmark:${desk.motion === 'Scan' ? 0 : desk.tick}:${side}`;
+    } else if (kind === 'HandsOff') {
+        key = `HandsOff:${desk.tick % 96}`;
+    }
+    const id = shake ? clips[`${key}:Shake`][Math.floor((shake - 1) / 2)] : clips[key][n];
+    const {phase} = poses[id];
+    if (phase === null || pose.gripExit?.elapsed)
+        return [id, 0];
+    const delta = phase - travel.phase;
+    return [id, travel.direction * (delta - Math.round(delta)) * STRIDE];
+}
+
 // 在 Simulation.HitTest 的每个凸区域内取能容下整条色带的最大半宽。
 // 两端留出像素滤波和事件取整的余量，不把步履间的空隙占作鼠标目标。
 function halfWidth(top, bottom) {
@@ -72,13 +163,23 @@ export class Renderer {
     }
 
     prepare(frame) {
-        const {rest, unfold, travel} = frame.pose;
+        const {rest, unfold, travel, deskExit, gripExit, reaction} = frame.pose;
         const body = unfold.clip === 'None' ? rest : unfold;
-        const gesture = deskPose(this.atlas.clips, frame.pose);
-        const [index, correction] = gesture === null
-            ? sample(this.atlas, body, travel) : [gesture, 0];
-        const pose = this.atlas.poses[index];
-        const face = expression(frame.pose);
+        const exit = deskExit?.origin ? withdraw(deskExit) : null;
+        const grip = gripExit && withdrawGrip(gripExit);
+        const gesture = deskPose(this.atlas.clips, frame.pose, exit?.lead);
+        // 先收手、离椅、站直。反应片已有随头转动的双眼，绝不能再盖普通眼片。
+        const reacting = deskExit ? exit?.pose : unfold.clip === 'None' &&
+            (grip ? grip.reaction : reaction.kind !== 'None' && reaction);
+        const layer = reacting ? this.atlas.reactions : this.atlas;
+        const [id, correction, angle = 0] = reacting ? reactionSample(layer, frame, reacting)
+            : gesture === null ? sample(layer, body, grip?.travel ?? travel) : [gesture, 0];
+        const index = reacting ? this.atlas.poses.length + id : id;
+        const pose = layer.poses[id];
+        const face = reacting ? '' : expression(frame.pose);
+        // 读书与点头沿用当拍的指腹遮挡；只有撤手扶桌改用新手势的接触裁片。
+        const patch = reacting && reacting.kind !== 'HandsOff' && gesture !== null
+            ? this.atlas.poses[gesture].patch : pose.patch;
         const left = Math.round(frame.feet.x) - FOOT_X;
         const top = Math.round(frame.feet.y) - FOOT_Y;
         const fx = frame.feet.x - left;
@@ -88,11 +189,21 @@ export class Renderer {
         const free = body.clip === 'None' ? 1 : body.clip === 'Align' ? 1 - body.frame / 12 : 0;
         const breath = free * .004 * Math.sin(frame.step * 2 * Math.PI / 218);
         const sy = PX * (1 + breath - .035 * land);
-        const x = u => fx + correction + (u - 216) * PX;
-        const y = v => fy + (v - GROUND) * sy;
-        const origin = {x: x(0), y: y(0), scale: PX};
+        // 肩心是拎起时的转轴。把裁片左上角也转到新位置，Clutter 和 Cairo
+        // 就能在同一个局部原点缩放、旋转，拾取带和尾根也沿用这次变换。
+        const [cx, cy] = pose.shoulders;
+        let ax = fx + correction + (cx - 216) * PX;
+        if (grip?.weight) {
+            const [from] = reactionSample(this.atlas.reactions, frame, gripExit.origin);
+            ax += grip.weight * (this.atlas.reactions.poses[from].shoulders[0] - cx) * PX;
+        }
+        const ay = fy + (cy - GROUND) * sy;
+        const c = Math.cos(angle), s = Math.sin(angle);
+        const x = (u, v) => ax + c * (u - cx) * PX - s * (v - cy) * sy;
+        const y = (u, v) => ay + s * (u - cx) * PX + c * (v - cy) * sy;
+        const origin = {x: x(0, 0), y: y(0, 0), scale: PX};
         const {chair, spell} = props(this.atlas, rest, pose.tip, origin, this._chair);
-        const desk = furniture(this.atlas, frame.pose, pose.patch, origin, this._desk);
+        const desk = furniture(this.atlas, frame.pose, patch, origin, this._desk);
         this._chair = chair;
         this._desk = desk;
 
@@ -102,13 +213,20 @@ export class Renderer {
             // 桌沿和物品从 y=348 起，接触裁片从 304 起。保留头、上身和腰心。
             if (desk?.layer && v + h > (desk.patch ? 300 : 340))
                 continue;
-            const a = y(v);
-            const b = y(v + h);
-            const limit = Math.min(30, halfWidth(a - fy, b - fy));
-            const l = Math.max(fx - limit, x(u));
-            const r = Math.min(fx + limit, x(u + w));
-            if (r - l >= 2)
-                boxes.push([l, a, r - l, b - a]);
+            // 不能用倾斜长条的包围盒，空白角会吞掉桌面点击。只转每个
+            // 20×20 小块的中心，±7° 下角点误差 < 1.4，导出时已内缩 4 像素。
+            const n = angle ? Math.ceil(w / 20) : 1;
+            for (let i = 0; i < n; i++) {
+                const mid = u + (i + .5) * w / n;
+                const a = y(mid, v + h / 2) - h * sy / 2;
+                const b = a + h * sy;
+                const limit = Math.min(30, halfWidth(a - fy, b - fy));
+                const center = x(mid, v + h / 2);
+                const l = Math.max(fx - limit, center - w * PX / (2 * n));
+                const r = Math.min(fx + limit, center + w * PX / (2 * n));
+                if (r - l >= 2)
+                    boxes.push([l, a, r - l, b - a]);
+            }
         }
 
         const [u, v, width, height] = pose.crop;
@@ -116,14 +234,14 @@ export class Renderer {
         // 起坐时骨盆向椅背移动，不能把这段侧向偏移再加给贴着桌边的心尖。
         // 尾根跟随贴图，末端保留模拟的横向余量和至少 13 像素的离地余量。
         const tail = frame.pose.tail;
-        const rootShift = body.clip === 'None' ? 0 : x(tx) - fx;
-        const rootY = y(ty) - tail.root.y;
+        const rootShift = body.clip === 'None' && !angle ? 0 : x(tx, ty) - fx;
+        const rootY = y(tx, ty) - tail.root.y;
         const tailY = Math.min(rootY, fy - 13 - tail.heart.y);
         return {
-            index, face, left, top, boxes, chair, spell, desk,
-            x: x(u), y: y(v), width, height, sx: PX, sy,
-            pixels: this.atlas.image(index, face),
-            tailX: x(tx) - rootShift - tail.root.x, tailY, rootShift, rootDrop: rootY - tailY,
+            index, face, angle, left, top, boxes, chair, spell, desk,
+            x: x(u, v), y: y(u, v), width, height, sx: PX, sy,
+            pixels: layer.image(id, face),
+            tailX: x(tx, ty) - rootShift - tail.root.x, tailY, rootShift, rootDrop: rootY - tailY,
         };
     }
 }

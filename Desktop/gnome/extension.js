@@ -42,6 +42,8 @@ function displaySprite(actor, image, previous) {
         actor.set_size(width, height);
     }
     actor.set_scale(image.sx, image.sy);
+    if (image.angle !== previous?.angle)
+        actor.set_rotation_angle(Clutter.RotateAxis.Z_AXIS, image.angle * 180 / Math.PI);
     actor.set_translation(image.x, image.y, 0);
     actor.set_opacity(Math.round((image.opacity ?? 1) * 255));
     actor.show();

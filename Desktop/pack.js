@@ -117,8 +117,35 @@ try {
 } finally {
     output.close(null);
 }
+
+// 反应姿态自带眼神；只在撤键、扶桌时紧跟一张替换接触片。
+// 按导出目录分批解码、立即写盘，既不拼接巨型数组，也不改普通步态的索引。
+const reactions = {clips: Object.create(null), poses: []};
+const bodies = file('reactions.rgba');
+try {
+    for (const part of ['fold', 'walk', 'read', 'work', 'drag']) {
+        const {clips, poses} = read(part);
+        const start = reactions.poses.length;
+        for (const [name, frames] of Object.entries(clips)) {
+            if (name in reactions.clips || !Array.isArray(frames) ||
+                frames.some(i => !Number.isInteger(i) || i < 0 || i >= poses.length))
+                throw new Error(`反应动作索引不符：${part}/${name}`);
+            reactions.clips[name] = frames.map(i => start + i);
+        }
+        for (const [i, pose] of poses.entries()) {
+            pose.crop = writeLayer(bodies, `${part}/${i}`);
+            if (pose.contact)
+                bodies.write_all(png(`${part}/${i}-contact`, 208, 80), null);
+            reactions.poses.push(pose);
+        }
+    }
+} finally {
+    bodies.close(null);
+}
+manifest.reactions = reactions;
 const index = file('motion.json');
 index.write_all(new TextEncoder().encode(JSON.stringify(manifest)), null);
 index.close(null);
 const atlas = new Atlas(destination);
-print(`${atlas.poses.length} poses, ${EYES.length} eye patches per pose`);
+print(`${atlas.poses.length} poses, ${EYES.length} eye patches per pose, ` +
+    `${atlas.reactions.poses.length} full reactions`);

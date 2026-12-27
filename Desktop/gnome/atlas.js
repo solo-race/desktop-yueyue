@@ -75,6 +75,14 @@ function point([x, y]) {
     return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < 432 && y >= 0 && y < 576;
 }
 
+function bodyFits({crop, boxes, tail, shoulders, soles, patch}, waist, walking) {
+    return inside(crop, [0, 0, 432, 576]) && patch === undefined &&
+        tail.length === 2 && point(tail) && shoulders.length === 2 && point(shoulders) &&
+        boxes.some(([x, y, w]) => y === 280 && x <= waist && x + w > waist) &&
+        boxes.every(box => inside(box, crop)) && soles.length === (walking ? 2 : 0) &&
+        soles.every(p => p.length === 3 && point(p) && Number.isFinite(p[2]) && p[2] >= 0);
+}
+
 function ordered(p) {
     return p[2][0] < p[0][0] && p[0][0] < p[3][0] && p[3][0] < p[1][0];
 }
@@ -95,8 +103,8 @@ function checkDesk({crop, slide, legs, rail, top, book, computer}) {
     const [left, upper, w, h] = DESK_CROP;
     const onPlate = p => p.length === 2 && p.every(Number.isFinite) &&
         p[0] > left && p[0] < left + w && p[1] > upper && p[1] < upper + h;
-    // 前后排脚和横档须一一对齐。600 mm 的退让向量在同一斜侧机位投影，
-    // 不得把扩幅偏置或宿主缩放带进任一锚点。
+    // 仍校验原片的 600 mm 投影，运行时不用它移动桌子。
+    // 前后排脚和横档须一一对齐，不得把扩幅偏置或宿主缩放带进锚点。
     if (crop.length !== 4 || DESK_CROP.some((v, i) => crop[i] !== v) ||
         slide.length !== 2 || !slide.every(Number.isFinite) ||
         Math.abs(slide[0] - 81.509) > .01 || Math.abs(slide[1] - 9.848) > .01 ||
@@ -108,29 +116,117 @@ function checkDesk({crop, slide, legs, rail, top, book, computer}) {
         throw new Error('桌具裁幅或投影锚点不符');
 }
 
+// Blender 按第一次出现的顺序编号，停顿和共用的接缝可回指，不能跳号。
+// 只有真实步幅带相位，只有手掌扶桌时替换同拍的普通接触片。
+function checkReactions({clips, poses}) {
+    let next = 0, count = 0;
+    function track(name, length) {
+        const frames = clips[name];
+        if (!Array.isArray(frames) || frames.length !== length)
+            throw new Error(`反应动作长度不符：${name}`);
+        count++;
+        const contact = name.startsWith('HandsOff:');
+        const seated = contact || name.startsWith('Bookmark:') || name === 'Smile' || name === 'Nod';
+        const brake = name.startsWith('LookBack:');
+        const walking = brake || name.startsWith('Arrived:');
+        for (const [tick, id] of frames.entries()) {
+            const p = poses[id];
+            const stride = brake && !name.endsWith(':Shake') && (tick < 12 || tick >= 120);
+            if (!Number.isInteger(id) || id < 0 || id > next || !p || p.eye !== undefined ||
+                p.contact !== contact || !bodyFits(p, seated ? 192 : 216, walking) ||
+                (stride ? !Number.isFinite(p.phase) || p.phase < 0 || p.phase >= 1 : p.phase !== null))
+                throw new Error(`反应动作相位或附着点不符：${name}/${tick}`);
+            if (id === next)
+                next++;
+        }
+        return frames;
+    }
+    function warning(name, length, hold, sharedShake) {
+        const ordinary = track(name, length);
+        if (name.startsWith('Bookmark:') && ordinary.at(-1) !== ordinary[0])
+            throw new Error(`翻页恢复接缝不符：${name}`);
+        const shake = track(`${name}:Shake`, 90);
+        if (shake[0] !== ordinary[hold] || sharedShake?.some((id, i) => id !== shake[i]))
+            throw new Error(`摇头接缝不符：${name}`);
+        return shake;
+    }
+    const sides = [-1, 1];
+    for (const s of sides)
+        warning(`Fold:${s}`, 103, 50);
+    for (const s of sides)
+        warning(`LookBack:${s}`, 138, 58);
+    for (const s of sides)
+        warning(`Arrived:${s}`, 120, 58);
+    track('Smile', 48);
+    // 同一停页的左右回望、不同按键撤手后各自共用整段摇头，不能串到另一页。
+    for (const page of [0, 24, 44, 64, 84, 104]) {
+        let pageShake;
+        for (const s of sides)
+            pageShake = warning(`Bookmark:${page}:${s}`, 62, 33, pageShake);
+    }
+    track('Nod', 42);
+    let deskShake;
+    for (const key of [0, 24, 48, 72, 38])
+        deskShake = warning(`HandsOff:${key}`, 94, 40, deskShake);
+    const tug = track('Tug', 12);
+    for (let level = 1; level <= 6; level++)
+        track(`Struggle:${level}`, 98);
+    const limp = track('Limp', 45);
+    const release = track('Release', 12);
+    if (release[0] !== limp[22] || release.at(-1) !== tug[0])
+        throw new Error('松手与脱力或站姿接缝不符');
+    if (Object.keys(clips).length !== count || !Array.isArray(poses) || poses.length !== next)
+        throw new Error('反应片段或姿态数不符');
+}
+
+class Reactions {
+    constructor(directory, data) {
+        checkReactions(data);
+        this.clips = data.clips;
+        this.poses = data.poses;
+        let offset = 0;
+        for (const p of this.poses) {
+            p.offset = offset;
+            p.size = p.crop[2] * p.crop[3] * 4;
+            offset += p.size + (p.contact ? CONTACT : 0);
+        }
+        this._bytes = GLib.MappedFile.new(regular(`${directory}/reactions.rgba`), false).get_bytes();
+        if (this._bytes.get_size() !== offset)
+            throw new Error('反应像素文件长度不符');
+        for (const p of this.poses) {
+            if (p.contact)
+                p.patch = GLib.Bytes.new_from_bytes(this._bytes, p.offset + p.size, CONTACT);
+        }
+    }
+
+    image(index) {
+        if (index !== this._lastIndex) {
+            const {offset, size} = this.poses[index];
+            this._image = GLib.Bytes.new_from_bytes(this._bytes, offset, size);
+            this._lastIndex = index;
+        }
+        return this._image;
+    }
+}
+
 export class Atlas {
     constructor(directory) {
         const [, bytes] = GLib.file_get_contents(regular(`${directory}/motion.json`));
-        const {clips, poses, chair, desk} = JSON.parse(new TextDecoder().decode(bytes));
+        const {clips, poses, chair, desk, reactions} = JSON.parse(new TextDecoder().decode(bytes));
         if (!Array.isArray(poses) || poses.length !== checkClips(clips))
             throw new Error('动作姿态数不符');
-        // Reach 第 36 拍桌子归位，此后手部和物品互有遮挡；伸腰前桌子已退让。
+        // Reach 第 36 拍起手部和物品互有遮挡；伸腰时已没有桌面。
         const contacts = new Set([...clips.BookReach.slice(18), ...clips.ComputerReach.slice(18),
             ...clips.TurnPage, ...clips.Type, ...clips.Review]);
         const firstDesk = clips.BookReach[1];
         let offset = 0;
         for (const [i, pose] of poses.entries()) {
-            const {crop, eye, boxes, tail, shoulders, soles, tip} = pose;
+            const {crop, eye, tip} = pose;
             // 坐稳后腰心偏向椅背。翻页探身时脚下中线可能已在衣身外。
             const waist = i >= firstDesk && i < clips.Stretch[1] ? 192 : 216;
-            if (!inside(crop, [0, 0, 432, 576]) || !inside([...eye, 128, 80], crop) ||
-                tail.length !== 2 || !point(tail) || shoulders.length !== 2 || !point(shoulders) ||
+            if (!bodyFits(pose, waist, i < clips.Align[1]) || !inside([...eye, 128, 80], crop) ||
                 (i >= clips.Summon[1] && i < firstDesk ? tip?.length !== 2 || !point(tip) : tip !== undefined) ||
-                pose.patch !== undefined || pose.contact !== (i >= firstDesk ? contacts.has(i) : undefined) ||
-                !boxes.length || !boxes.some(([x, y, w]) => y === 280 && x <= waist && x + w > waist) ||
-                boxes.some(box => !inside(box, crop)) ||
-                soles.length !== (i < clips.Align[1] ? 2 : 0) ||
-                soles.some(p => p.length !== 3 || !point(p) || !Number.isFinite(p[2]) || p[2] < 0))
+                pose.contact !== (i >= firstDesk ? contacts.has(i) : undefined))
                 throw new Error(`动作裁幅或附着点不符：${i}`);
             pose.offset = offset;
             offset += crop[2] * crop[3] * 4 + EYES.length * PATCH;
@@ -157,6 +253,7 @@ export class Atlas {
         this.desk = desk;
         this.clips = clips;
         this.poses = poses;
+        this.reactions = new Reactions(directory, reactions);
     }
 
     // 只读映射。平视直接切片；换眼神时仅复制这一帧，不修改共享底图。

@@ -5,6 +5,11 @@ using static Yueyue.Pointer;
 
 static partial class Checks
 {
+    // seed=27，Wide 工作区，关闭和开启办公提示后的首次桌前活动。
+    private const int ReadStart = 5980, WorkStart = 5873;
+    // 相对开始伸手的拍号。消桌和消椅不能重叠；消椅与伸腰同时开始。
+    private const int RiseAt = 108000 + 30, StretchAt = RiseAt + 225, LeaveAt = StretchAt + 180;
+
     private static void PauseDesk()
     {
         var t = DeskTrial();
@@ -27,25 +32,39 @@ static partial class Checks
             }
         }
 
-        t.Until(f => f.Activity == Furnishing && f.Pose.Rest.Tick == 56, 7200, "没有开始织书");
+        t.Steps(ReadStart - 72 - 105);
+        t.Expect(t.State.Activity == SittingDown && t.State.Pose.Desk == default, "顺裙时有桌子");
         Pause();
-        t.Steps(16 + 120);
+        t.Steps(105 + 56);
+        t.Expect(t.State.Pose.Desk.Cue == DeskCue.Item, "没有开始织书");
         Pause();
-        t.Steps(105 + 1800 + 24);
+        t.Steps(16 + 1800 + 24);
         t.Expect(t.State.Pose.Desk.Motion == DeskMotion.TurnPage, "未到夹页时刻");
         Pause();
-        t.Steps(108000 - 1824 - 1);
+        t.Steps(107820 + 50 - 1824);
+        t.Expect(t.State.Pose.Desk.Motion == DeskMotion.CloseBook, "未到合书时刻");
+        Pause();
+        t.Steps(107999 - t.State.Pose.Rest.Tick);
         var at = Simulation.TimeOf(t.State.Step + 1);
         t.Sim.Advance(at - t.Sim.Elapsed, [new(at, Down, t.Hand)]);
         t.Steps(360);
         t.Expect(t.State.Activity == Held && t.State.Pose.Rest.Tick == 107999 &&
-            t.State.Pose.Desk is { Motion: DeskMotion.Release, Tick: 59 }, "同拍按住仍触发起身");
+            t.State.Pose.Desk is { Motion: DeskMotion.Release, Tick: 59 }, "同拍按住仍触发消散");
         t.Send(Cancel);
         t.Steps(1);
-        t.Expect(t.State.Activity == StandingUp && t.State.Progress == 0, "取消后未如期起身");
-        t.Steps(225 + 75);
+        t.Expect(t.State.Activity == Clearing && t.State.Progress == 0, "取消后未如期消桌");
         Pause();
-        t.Steps(105 + 27);
+        t.Steps(29);
+        Pause();
+        t.Steps(1);
+        t.Expect(t.State.Activity == StandingUp && t.State.Pose.Desk == default, "消桌结束未起身");
+        Pause();
+        t.Steps(225 + 12);
+        t.Expect(t.State.Pose.Rest.Cue == PropCue.Scatter, "未到空椅消散时刻");
+        Pause();
+        t.Steps(63);
+        Pause();
+        t.Steps(105);
         Pause();
         t.Until(f => f.Pose.Travel.Clip == TravelClip.Stride, 150, "没有进入走动休息");
         t.Steps(36);
@@ -55,7 +74,7 @@ static partial class Checks
 
         // 同种子正常会继续阅读。临近重选时，被指针吸引就先不回座。
         t = DeskTrial();
-        t.Steps(115543);
+        t.Steps(115021 - 50);
         t.Expect(t.State is { Activity: Looking, Plan.Reason: Reason.MovementBreak }, "未在休息末尾");
         t.Send(Move, t.Hand);
         t.Steps(50);
@@ -64,22 +83,21 @@ static partial class Checks
 
     private static void LeaveDesk()
     {
-        foreach (var action in new[] { Furnishing, Reading, Working, Stretching, Clearing, Walking })
+        foreach (var session in new[] { Reading, Working })
+        foreach (var (action, offset) in new[] {
+            (Summoning, -72 - 225 - 70), (SittingDown, -72 - 105), (Furnishing, -31), (Furnishing, -16),
+            (session, 26), (session, session == Reading ? 1824 : 68), (session, 107870), (session, 107966),
+            (Clearing, 108014), (StandingUp, RiseAt + 112), (Stretching, StretchAt + 12),
+            (Stretching, StretchAt + 94), (Walking, LeaveAt + 30 + 80) })
         {
-            var t = DeskTrial(hint: action == Working);
-            t.Until(f => f.Activity == Furnishing, 7200, "没有开始织桌");
-            if (action != Furnishing) t.Steps(72 + 225);
-            if (action is Stretching or Clearing or Walking) t.Steps(108000 + 225);
-            t.Steps(action switch
-            {
-                Furnishing => 41, Reading => 1824, Working => 68, Stretching => 94, Clearing => 180 + 6,
-                _ => 180 + 81 + 30 + 80
-            });
+            var t = DeskTrial(hint: session == Working);
+            t.Steps((session == Working ? WorkStart : ReadStart) + offset);
             var before = t.State;
             t.Expect(before.Activity == action, "未到指定的桌前中断点");
             var hand = t.Hand;
             t.Send(Down, hand);
-            t.Steps(10);
+            t.Steps(10, f => t.Expect(f.Activity == Held && f.Pose.Desk == before.Pose.Desk &&
+                f.Pose.Rest == before.Pose.Rest && f.Feet == before.Feet, "按住时家具仍在推进"));
             var detachedAt = t.State.Step;
             bool Empty(Frame f)
             {
@@ -96,7 +114,7 @@ static partial class Checks
                 t.Send(Up, hand + Vector2.UnitX * 16);
                 t.Expect(t.State.Interactions.LastRelease == ReleaseKind.Place, "离键时的末次位移被当作轻点");
             }
-            else if (action is Reading or Stretching)
+            else if (action is Reading or Stretching or Clearing)
             {
                 t.Send(Move, hand - Vector2.UnitY * 100);
                 var rest = before.Pose.Rest;
@@ -119,6 +137,16 @@ static partial class Checks
                 "仍在执行离桌前的意图");
             t.Steps(30, f => t.Expect(Empty(f), "松手后恢复了旧道具或步态"));
             t.Expect(t.State.Pose.Unfold == default, "脱离后未伸直");
+            if (action == Clearing)
+            {
+                t.Until(f => f.Activity == Summoning && f.Plan.Intent is Intent.Read or Intent.Work,
+                    360 * Simulation.Hz, "拖离后无法重新选择桌前活动");
+                t.Expect(t.State.Pose.Rest.Tick == 0 && t.State.Pose.Desk == default, "重新入座时恢复了旧桌");
+                t.Steps(108 + 225 - 1, f => t.Expect(f.Pose.Desk == default, "重新落座前重现了桌子"));
+                t.Steps(1);
+                t.Expect(t.State.Pose.Desk is { Cue: DeskCue.Relay, Amount: 0 } && t.State.Pose.Sit == 1,
+                    "重新坐稳未从头织桌");
+            }
         }
     }
 
@@ -127,7 +155,7 @@ static partial class Checks
         // 伸腰第 34 拍沿地面拖开、立即放回。先双脚支撑落臂，随后才换脚；
         // 第 6 拍接到垂手，余下 6 拍取原换脚片的偶数帧。
         var horizontal = DeskTrial();
-        horizontal.Steps(6501 + 108000 + 225 + 34);
+        horizontal.Steps(ReadStart + StretchAt + 34);
         horizontal.Send(Down, horizontal.Hand);
         horizontal.Steps(120);
         horizontal.Send(Move, horizontal.Hand + Vector2.UnitX * 20);
@@ -146,8 +174,8 @@ static partial class Checks
 
         // 突然拎到上角时左侧给长发留位，右侧避开外展手臂。即使没有新的 Move，
         // 也要随收手、转正逐渐靠回抓点，不能把边界的变化当成一次甩动。
-        foreach (var (action, step) in new[] { (Reading, 6501 + 1854), (Working, 5841 + 72),
-            (Stretching, 6501 + 108000 + 225 + 34) })
+        foreach (var (action, step) in new[] { (Furnishing, ReadStart - 31), (Reading, ReadStart + 1854),
+            (Working, WorkStart + 72), (Clearing, ReadStart + 108014), (Stretching, ReadStart + StretchAt + 34) })
         {
             bool raised = action == Stretching;
             var corner = DeskTrial(hint: action == Working);
@@ -167,7 +195,7 @@ static partial class Checks
                     "收手转正时抓点跳变或产生虚假速度");
                 at = f.Feet;
             });
-            var expected = pointer + new Vector2(raised ? -57.6f : 57.6f, 240);
+            var expected = pointer + new Vector2(raised ? -57.6f : 57.6f, 264); // 4D 正面的角尖也要留在工作区。
             corner.Expect(Vector2.Distance(at, expected) < .001f, "转正后没有恢复普通抓取范围");
             corner.Send(Up, pointer);
             corner.Expect(corner.State.Interactions.LastRelease == ReleaseKind.Place &&
@@ -190,7 +218,7 @@ static partial class Checks
             var t = DeskTrial(hint: true, area: area);
             t.Until(f => f.Activity == Working, 7200, "窄桌面没有自主办公");
             var start = t.State.Feet;
-            t.Steps(108000 + 225 + 180 + 81);
+            t.Steps(LeaveAt);
             t.Expect(t.State.Activity == Departing && t.State.Pose.Desk == default, "撤物后未转身");
             t.Sim.SetWorkspace(area with { Left = start.X - width / 2, Width = width });
             t.Steps(30);
@@ -205,7 +233,7 @@ static partial class Checks
         Trial Approach(Workspace area, int steps)
         {
             var t = DeskTrial();
-            t.Steps(6065);
+            t.Steps(ReadStart - 435 - 1);
             t.Sim.SetWorkspace(area);
             float x = t.State.Feet.X;
             t.Steps(1);
@@ -219,7 +247,7 @@ static partial class Checks
         }
 
         var edge = new Workspace(2000, 0, 342, 720);
-        foreach (var (left, steps) in new[] { (-2000, -3), (-823, -2), (2000, 1) })
+        foreach (var (left, steps) in new[] { (-2000, -3), (-592, -2), (2000, 1) })
         {
             var t = Approach(edge with { Left = left }, steps);
             var before = t.State;
@@ -250,7 +278,7 @@ static partial class Checks
             "失去空间后未清场或身体突变");
 
         var held = DeskTrial();
-        held.Steps(6501);
+        held.Steps(ReadStart);
         held.Send(Down, held.Hand);
         held.Sim.SetWorkspace(Wide with { Height = 730 });
         held.Expect(held.State.Pose.Desk == default && held.State.Pose.Rest == default, "手中遗留悬空桌椅");
@@ -270,7 +298,7 @@ static partial class Checks
 
         // 走动休息时已经撤物，同样贴边的终点只要脚下有空间就应继续走。
         var walk = DeskTrial();
-        walk.Steps(6501 + 108000 + 225 + 180 + 81 + 30 + 60);
+        walk.Steps(ReadStart + LeaveAt + 30 + 60);
         var f = walk.State;
         walk.Expect(f.Plan.Reason == Reason.MovementBreak && f.Pose.Travel.Clip == TravelClip.Stride,
             "未在走动休息途中");

@@ -171,6 +171,65 @@ function reveal({pixels, crop: [left, top, w, h]}, edge) {
     return bytes;
 }
 
+// 从整张实物上同时化开，不倒放编织。每片的时刻和飞向由原图位置决定；
+// 只改当前帧的副本，跳拍、按住或在另一块屏幕重画都不积累粒子。
+export function scatter(pixels, [left, top, w, h], t) {
+    const motes = [];
+    const step = 8;
+    const noise = (x, y) => {
+        const seed = Math.sin(13.7 * x + 79.3 * y) * 43758.5453;
+        return seed - Math.floor(seed);
+    };
+    for (let y = 0; y < h; y += step) {
+        for (let x = 0; x < w; x += step) {
+            const start = noise(x, y);
+            const phase = (t - .68 * start) / .32;
+            if (phase > 0 && phase < 1 && pixels[4 * (y * w + x) + 3] > 160) {
+                const drift = noise(y + 1, x) * 2 - 1;
+                // 越靠两侧越向上飘，星屑的光晕也要留在就位空间内。
+                const dx = Math.min(28, x, w - x) * phase * drift;
+                motes.push([left + x + dx, top + y - phase * (26 + 39 * noise(x + 1, y)),
+                    2 + 5 * Math.abs(drift), Math.sin(Math.PI * phase), drift > 0 ? GOLD : SILVER]);
+            }
+            // 邻近星屑之间连续过渡，木纹沿不规则的亮边蚀开，不留下方块。
+            const right = noise(x + step, y);
+            const down = noise(x, y + step);
+            const corner = noise(x + step, y + step);
+            for (let b = y; b < Math.min(y + step, h); b++) {
+                const l = mix(start, down, (b - y) / step);
+                const r = mix(right, corner, (b - y) / step);
+                for (let a = x; a < Math.min(x + step, w); a++) {
+                    const i = 4 * (b * w + a);
+                    if (!pixels[i + 3])
+                        continue;
+                    const fade = clamp((t - .68 * mix(l, r, (a - x) / step)) / .22);
+                    pixels[i + 3] *= 1 - fade;
+                    if (fade > 0 && fade < 1) {
+                        const glint = Math.min(1, 2 * fade);
+                        pixels[i] = mix(pixels[i], 255, glint);
+                        pixels[i + 1] = mix(pixels[i + 1], 190, glint * glint);
+                        pixels[i + 2] = mix(pixels[i + 2], 155, glint);
+                    }
+                }
+            }
+        }
+    }
+    return motes;
+}
+
+export function stardust(cr, motes) {
+    for (const [x, y, size, alpha, color] of motes) {
+        if (size > 6.5) {
+            light(cr, x, y, 12, .55 * alpha);
+            spark(cr, x, y, size * alpha, color, alpha);
+        } else {
+            cr.setSourceRGBA(...color, alpha);
+            cr.arc(x, y, size * .45 * alpha, 0, TAU);
+            cr.fill();
+        }
+    }
+}
+
 function weave(cr, {chair, cue, amount: t, edge}) {
     const {legs, seat, back, crown: [x, y]} = chair;
     if (cue === 'Legs') {
@@ -242,14 +301,24 @@ export function props(atlas, {cue, amount}, tip, origin, previous) {
     const layer = atlas.chair;
     const growing = cue === 'Legs' || cue === 'Seat' || cue === 'Back';
     const edge = growing ? front(layer, cue, amount) : null;
-    if (growing || cue === 'Ready' || cue === 'Glow' || cue === 'Dismiss') {
+    if (growing || cue === 'Ready' || cue === 'Glow' || cue === 'Dismiss' || cue === 'Scatter') {
         const [cx, cy, width, height] = layer.crop;
         const {x, y, scale} = origin;
         // 按住期间不再复制或上传同一张编织中的纹理，定位仍跟随当前工作区。
-        const pixels = !growing ? layer.pixels
+        let pixels = !growing ? layer.pixels
             : previous?.edge === edge ? previous.pixels : reveal(layer, edge);
+        let motes;
+        if (cue === 'Scatter') {
+            if (previous?.motes && previous.amount === amount) {
+                ({pixels, motes} = previous);
+            } else {
+                pixels = layer.pixels.get_data();
+                motes = scatter(pixels, layer.crop, amount);
+            }
+            spell = {cue, motes, ...origin};
+        }
         chair = {x: x + cx * scale, y: y + cy * scale, width, height, sx: scale, sy: scale,
-            edge, pixels, opacity: cue === 'Dismiss' ? 1 - amount : 1};
+            edge, pixels, amount, motes, opacity: cue === 'Dismiss' ? 1 - amount : 1};
     }
     if (growing || ['Gather', 'Hover', 'Tap', 'Fly', 'Glow'].includes(cue)) {
         const contact = atlas.poses[atlas.clips.Summon[19]].tip;
@@ -266,7 +335,9 @@ export function drawSpell(cr, spell) {
     cr.scale(spell.scale, spell.scale);
     cr.setLineJoin(Cairo.LineJoin.ROUND);
     cr.setLineCap(Cairo.LineCap.ROUND);
-    if (spell.cue === 'Fly')
+    if (spell.cue === 'Scatter')
+        stardust(cr, spell.motes);
+    else if (spell.cue === 'Fly')
         fly(cr, spell);
     else if (spell.edge !== null || spell.cue === 'Glow')
         weave(cr, spell);

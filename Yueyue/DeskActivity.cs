@@ -6,7 +6,8 @@ public sealed partial class Simulation
 {
     private const int DeskDelayTicks = 90 * Hz, BoredTicks = 20 * Hz;
     private const int FurnishTicks = 72, SessionTicks = 30 * 60 * Hz;
-    private const int StretchTicks = 3 * Hz, ClearTicks = 66 + DismissTicks;
+    private const int TypeTicks = 288, ReviewTicks = 84;
+    private const int StretchTicks = 3 * Hz, ScatterTicks = Hz / 2;
     private readonly Random deskRandom;
     private int deskDelay = DeskDelayTicks, idleTicks;
 
@@ -75,7 +76,7 @@ public sealed partial class Simulation
         Desk Weave(DeskCue cue, int start, int end) =>
             new(item, cue, (float)(tick - start) / (end - start), DeskMotion.None, 0);
 
-        // 反向撤物时用同一比例，宿主不需要记住上一帧，更不以 Held 的时钟续播。
+        // 桌物只在坐稳后出现。编织与消散各用自己的正向进度，按住时两者都暂停。
         if (action == Furnishing) return tick switch
         {
             < 18 => Weave(DeskCue.Relay, 0, 18),
@@ -84,32 +85,25 @@ public sealed partial class Simulation
             < 66 => Weave(DeskCue.Item, 48, 66),
             _ => Weave(DeskCue.Glow, 66, FurnishTicks)
         };
-        if (action == Clearing) return tick switch
+        if (action == Clearing)
+            return new(item, DeskCue.Scatter, (float)tick / ScatterTicks, DeskMotion.None, 0);
+        if (action == Stretching)
         {
-            < 18 => Weave(DeskCue.Item, 18, 0),
-            < 30 => Weave(DeskCue.Top, 30, 18),
-            < 48 => Weave(DeskCue.Legs, 48, 30),
-            < 66 => Weave(DeskCue.Relay, 66, 48),
-            _ => default
-        };
-        if (action == Stretching) return tick switch
-        {
-            < Hz => Ready(DeskMotion.Extend, tick),
-            < 2 * Hz => Ready(DeskMotion.Hold, tick - Hz),
-            _ => Ready(DeskMotion.Relax, tick - 2 * Hz)
-        };
-        if (action is SittingDown or StandingUp) return Ready(DeskMotion.None, 0);
+            var motion = tick < Hz ? DeskMotion.Extend : tick < 2 * Hz ? DeskMotion.Hold : DeskMotion.Relax;
+            return new(DeskItem.None, DeskCue.None, 0, motion, tick % Hz);
+        }
         if (action is not (Reading or Working)) return default;
 
-        // 首尾各一秒伸手、收手。中间正好 58 次翻页或 290 轮打字，无需等下一个循环。
+        // 首尾各一秒伸手、收手。第 58 次翻动合上封面；第 290 轮打字结束后核对。
         if (tick < Hz) return Ready(DeskMotion.Reach, tick);
         if (tick >= SessionTicks - Hz) return Ready(DeskMotion.Release, tick - (SessionTicks - Hz));
         if (action == Reading)
         {
             int page = (tick - Hz) % 1860;
-            return page < 1740 ? Ready(DeskMotion.Scan, page) : Ready(DeskMotion.TurnPage, page - 1740);
+            if (page < 1740) return Ready(DeskMotion.Scan, page);
+            return Ready(tick >= SessionTicks - Hz - 120 ? DeskMotion.CloseBook : DeskMotion.TurnPage, page - 1740);
         }
-        int typing = (tick - Hz) % 372;
-        return typing < 288 ? Ready(DeskMotion.Type, typing) : Ready(DeskMotion.Review, typing - 288);
+        int typing = (tick - Hz) % (TypeTicks + ReviewTicks);
+        return typing < TypeTicks ? Ready(DeskMotion.Type, typing) : Ready(DeskMotion.Review, typing - TypeTicks);
     }
 }

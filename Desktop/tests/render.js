@@ -254,7 +254,15 @@ function expressions(frame) {
     const [left, open, right] = [-1, 0, 1].map(x => eye(frame, x, 0));
     const closed = eye(frame, 0, 1);
     const half = eye(frame, 0, .55);
-    require(left.center < open.center && open.center < right.center &&
+    // 4D 的 75° 侧面，往脑后看时虹膜会藏进侧发，只剩颊色，红色重心不能
+    // 当成瞳孔。检查朝前那只眼的位移，并量向前、平视、向后时露出的红色面积。
+    const {clip, direction} = frame.pose.travel;
+    const forward = direction > 0 ? right : left;
+    const away = direction > 0 ? left : right;
+    const gaze = clip === 'Front' ? left.center < open.center && open.center < right.center
+        : direction * (forward.center - open.center) > .1 &&
+          forward.weight > 1.15 * open.weight && away.weight < .85 * open.weight;
+    require(gaze &&
         closed.weight < open.weight / 2 && closed.weight < half.weight && half.weight < open.weight,
     `眼神方向或眨眼不符：${frame.step} / ${JSON.stringify(frame.pose.travel)} / ${frame.pose.rest.frame}`);
 }
@@ -333,7 +341,8 @@ for (const [i, frame] of frames.entries()) {
 }
 
 // 以 60 Hz 走完两个方向、两种收步和坐下起身；所有帧测落脚，每张不同姿态实绘 1× 和 2×。
-const ticks = Array.from({length: 4500}, (_, i) => [[16667, 16667, 16666][i % 3]]);
+// 第 4886 拍才出现向左行进的左脚收步；覆盖起身后的这段行程。
+const ticks = Array.from({length: 5000}, (_, i) => [[16667, 16667, 16666][i % 3]]);
 const route = {...area, width: 900};
 const journey = replay(root, route, ticks);
 

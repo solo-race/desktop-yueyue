@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -15,12 +16,22 @@ OUTPUT = DESKTOP.parent / "local/output"
 BIN = DESKTOP / "bin/Release/net10.0"
 EXTENSION = ("metadata.json", "extension.js", "pipe.js", "render.js", "tail.js", "atlas.js", "spell.js", "desk.js")
 RUNTIME = ("Desktop.dll", "Desktop.deps.json", "Desktop.runtimeconfig.json", "Yueyue.dll")
+ACTOR = ("vesper-4d",)
+PROPS = ("vesper-chair", "vesper-desk", "vesper-book", "vesper-volume",
+         "vesper-keyboard", "vesper-monitor", "vesper-tower", "vesper-mouse")
+REACTIONS = {
+    "fold": (345, ACTOR),
+    "walk": (662, ACTOR),
+    "read": (1116, ACTOR + PROPS),
+    "work": (320, ACTOR + PROPS),
+    "drag": (508, ACTOR),
+}
 PARTS = {
-    "travel": (459, ("vesper-yueyue",)),
-    "rest": (90, ("vesper-yueyue", "vesper-chair", "vesper-sit")),
-    "gesture": (29, ("vesper-yueyue",)),
-    "desk": (296, ("vesper-yueyue", "vesper-chair", "vesper-sit", "vesper-desk", "vesper-book",
-                   "vesper-volume", "vesper-keyboard", "vesper-monitor", "vesper-tower", "vesper-mouse")),
+    "travel": (459, ACTOR),
+    "rest": (90, ACTOR + ("vesper-chair", "vesper-sit")),
+    "gesture": (29, ACTOR),
+    "desk": (296, ACTOR + PROPS + ("vesper-sit",)),
+    **REACTIONS,
 }
 
 
@@ -38,6 +49,7 @@ def verify_layer(path, expected):
 
 def verify(sprites):
     pins = json.loads(regular(DESKTOP.parent / "art/blender/catalog.json").read_bytes())["model_sha256"]
+    rig = None
     for name, (count, keys) in PARTS.items():
         folder = sprites / name
         if folder.is_symlink():
@@ -47,7 +59,14 @@ def verify(sprites):
             raise ValueError(f"{name} 与选定的 Vesper 基准不符")
         clips = manifest["clips"]
         fields = {"clips", "poses", "sources"}
-        if name == "travel":
+        if name in REACTIONS:
+            # The five performances must share one verified 4D rig. Its .blend
+            # hash can change between builds; the pinned source hash cannot.
+            fields.add("rig")
+            if not re.fullmatch("[0-9a-f]{64}", manifest["rig"]) or rig not in (None, manifest["rig"]):
+                raise ValueError(f"{name} 的反应模型与其余片段不符")
+            rig = manifest["rig"]
+        elif name == "travel":
             if (set(clips) != {"Front", "StrideTicks", "-1", "1"}
                     or any(set(clips[side]) != {"TurnIn", "TurnOut", "Lift", "Stride", "PlantLeft", "PlantRight"}
                            for side in ("-1", "1"))):
@@ -77,9 +96,10 @@ def verify(sprites):
 
 
 def verify_poses(sprites, poses):
-    # Same order as reed.atlas._seal: body, four eyes, then the contact patch
-    # when the hands and desk can overlap.
-    fields = {"eye", "shoulders", "tail", "soles", "boxes"}
+    # Same order as reed.atlas._seal. Reactions have authored eyes in the
+    # body and only HandsOff supplies a replacement contact patch.
+    fields = {"shoulders", "tail", "soles", "boxes"}
+    fields.update({"phase", "contact"} if sprites.name in REACTIONS else {"eye"})
     if sprites.name == "gesture":
         fields.add("tip")
     if sprites.name == "desk":
@@ -91,7 +111,7 @@ def verify_poses(sprites, poses):
             if set(pose) != fields or ("contact" in fields and not isinstance(pose["contact"], bool)):
                 raise ValueError(f"第 {i} 组动作坐标字段不符")
             digest = hashlib.sha256(json.dumps([i, pose], sort_keys=True).encode())
-            suffixes = ["", "-half", "-blink", "-left", "-right"]
+            suffixes = [""] if "eye" not in fields else ["", "-half", "-blink", "-left", "-right"]
             if pose.get("contact"):
                 suffixes.append("-contact")
             for suffix in suffixes:
@@ -106,8 +126,8 @@ def verify_poses(sprites, poses):
 
 def main():
     parser = argparse.ArgumentParser(description="构建本地月月 GNOME Shell 扩展，不安装或更改桌面设置。")
-    parser.add_argument("--sprites", type=Path, default=OUTPUT / "vesper-motion",
-                        help="含 travel、rest、gesture 和 desk 的完整导出目录")
+    parser.add_argument("--sprites", type=Path, default=OUTPUT / "vesper-motion/layers",
+                        help="4D 全套导出：travel、rest、gesture、desk、fold、walk、read、work、drag")
     parser.add_argument("--out", type=Path, default=OUTPUT / "ubuntu-motion", help="local/output 下的新目录")
     parser.add_argument("--unpacked", action="store_true", help="直接生成扩展目录，不创建 ZIP")
     args = parser.parse_args()
@@ -128,8 +148,10 @@ def main():
         subprocess.run(["gjs", "-m", DESKTOP / "pack.js", sprites, root / "sprites"], check=True)
         subprocess.run(["gjs", "-m", DESKTOP / "tests/render.js", root], check=True)
         subprocess.run(["gjs", "-m", DESKTOP / "tests/desk.js", root], check=True)
+        subprocess.run(["gjs", "-m", DESKTOP / "tests/reactions.js", root], check=True)
 
-        files = [*EXTENSION, *(f"bin/{n}" for n in RUNTIME), "sprites/motion.json", "sprites/pixels.rgba"]
+        files = [*EXTENSION, *(f"bin/{n}" for n in RUNTIME), "sprites/motion.json",
+                 "sprites/pixels.rgba", "sprites/reactions.rgba"]
         out.mkdir(parents=True)
         if args.unpacked:
             for name in files:

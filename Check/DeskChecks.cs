@@ -19,24 +19,24 @@ static partial class Checks
         var read = DeskTrial();
         float readingLift = Session(read, Intent.Read, Reason.Bored);
         Session(read, Intent.Read, Reason.ResumeDesk);
-        var work = DeskTrial(164);
+        var work = DeskTrial(44);
         float workingLift = Session(work, Intent.Work, Reason.FreeTime);
         Session(work, Intent.Work, Reason.ResumeDesk);
         read.Expect(workingLift > readingLift + .02f, "办公相对阅读未更主动抬尾");
         Session(DeskTrial(5), Intent.Read, Reason.FreeTime);
 
-        // 与第一个场景同种子。常驻信号能改变选择，但不能阻止休息、重选或读书。
-        var hinted = DeskTrial(hint: true);
+        // 常驻信号能改变选择，但不能阻止休息、重选或读书。
+        var hinted = DeskTrial(6, hint: true);
         Session(hinted, Intent.Work, Reason.WorkHint);
         hinted.Expect(hinted.State.Plan.Reason == Reason.Refreshed, "提示强制续做");
         hinted.Steps(90 * Simulation.Hz - 1, f =>
             hinted.Expect(f.Plan.Intent is not (Intent.Read or Intent.Work), "刚离桌又立即入座"));
         hinted.Until(f => f.Activity == Reading, 90 * Simulation.Hz, "后台常驻时没有重新选到阅读");
         DeskRates(27, Reading);
-        DeskRates(164, Working);
+        DeskRates(44, Working);
         DeskGaze();
         DeskAttention();
-        Console.WriteLine("通过：无聊、随机读写和办公提示，108000 拍 × 多轮，扫读翻页 58 圈 / 打字抬眼 290 圈，伸腰撤物、走动与续做，24/60/144 Hz 与尾巴响应");
+        Console.WriteLine("通过：坐稳织桌，108000 拍 × 多轮，翻页 57 次后合书 / 打字核对 290 轮，桌椅分两次各 30 拍消散，走动与续做，24/60/144 Hz 与尾巴响应");
         PauseDesk();
         LeaveDesk();
         DeskSpace();
@@ -56,27 +56,35 @@ static partial class Checks
         var item = intent == Intent.Read ? DeskItem.Book : DeskItem.Computer;
         var ready = new Desk(item, DeskCue.Ready, 1, DeskMotion.None, 0);
         int tick = 0;
-        void At(Activity action, Desk sample, PropCue chair = PropCue.Ready)
+        void At(Activity action, Desk sample, PropCue chair = PropCue.Ready, float amount = 1)
         {
             var f = t.State;
             t.Expect(f.Activity == action && f.Plan == goal && f.Feet == feet && f.Contact == Contact.Both &&
-                f.Pose.Rest.Tick == tick && f.Pose.Rest.Cue == chair && f.Pose.Desk == sample &&
+                f.Pose.Rest.Tick == tick && f.Pose.Rest.Cue == chair && f.Pose.Rest.Amount == amount && f.Pose.Desk == sample &&
                 f.Pose.Unfold == default && f.Pose.DeskExit == null && f.Pose.Travel == default,
                 "桌前动作、道具事件或接缝错误");
+            if (action is Furnishing or Reading or Working or Clearing)
+                t.Expect(f.Pose.Rest is { Clip: RestClip.Sit, Frame: 90 } && f.Pose.Sit == 1 &&
+                    f.Pose.Expression != Expression.Drowsy &&
+                    MathF.Abs(feet.Y - f.Pose.Tail.Root.Y - .31f * t.Sim.Size) < .001f, "桌前未清醒坐稳");
+            if (action is SittingDown or StandingUp)
+                t.Expect(f.Pose.Rest.Clip == RestClip.Sit &&
+                    f.Pose.Rest.Frame == (action == SittingDown ? 1 + tick * 24 / 60 : 90 - tick * 24 / 60) &&
+                    f.Pose.Sit == (action == SittingDown ? tick / 225f : 1 - tick / 225f), "顺裙起坐错帧");
             tick++;
             t.Steps(1);
         }
 
         t.Steps(30 + 38, f => t.Expect(f.Pose.Desk == default, "点触前已经有桌面道具"));
         t.Expect(t.State.Activity == Summoning && t.State.Pose.Rest.Cue == PropCue.Tap, "没有先点触召椅");
-        t.Steps(108 - 38);
+        t.Steps(108 - 38, f => t.Expect(f.Pose.Desk == default, "椅子未织完就出现桌子"));
+        for (int i = 0; i < 225; i++) At(SittingDown, default);
+        tick = 0;
         (DeskCue Cue, int Length)[] cues =
             [(DeskCue.Relay, 18), (DeskCue.Legs, 18), (DeskCue.Top, 12), (DeskCue.Item, 18), (DeskCue.Glow, 6)];
         foreach (var (cue, length) in cues)
             for (int i = 0; i < length; i++)
                 At(Furnishing, ready with { Cue = cue, Amount = (float)i / length });
-        tick = 0;
-        for (int i = 0; i < 225; i++) At(SittingDown, ready);
 
         double lift = 0;
         var action = intent == Intent.Read ? Reading : Working;
@@ -87,44 +95,33 @@ static partial class Checks
             for (int i = 0; i < length; i++)
             {
                 var pose = t.State.Pose;
-                if (action != Stretching)
-                {
-                    t.Expect(pose.Rest is { Clip: RestClip.Sit, Frame: 90 } && pose.Sit == 1 &&
-                        pose.Expression != Expression.Drowsy && pose.Tail.Root == firstTail.Root, "桌前未清醒坐稳");
-                    lift += pose.Tail.Root.Y - pose.Tail.Heart.Y;
-                }
-                else t.Expect(pose.Rest is { Clip: RestClip.Align, Frame: 12 } && pose.Sit == 0, "伸腰未站直");
+                t.Expect(pose.Tail.Root == firstTail.Root, "桌前尾根漂移");
+                lift += pose.Tail.Root.Y - pose.Tail.Heart.Y;
                 At(action, ready with { Motion = motion, Tick = i });
             }
         }
         tick = 0;
         Gesture(Reach, 60);
         if (intent == Intent.Read)
-            for (int i = 0; i < 58; i++) { Gesture(Scan, 1740); Gesture(TurnPage, 120); }
+            for (int i = 0; i < 58; i++) { Gesture(Scan, 1740); Gesture(i == 57 ? CloseBook : TurnPage, 120); }
         else
             for (int i = 0; i < 290; i++) { Gesture(DeskMotion.Type, 288); Gesture(Review, 84); }
         Gesture(Release, 60);
         t.Expect(t.State.Step - start == 30 * 60 * Simulation.Hz && t.State.Pose.Tail != firstTail &&
             t.State.Fatigue == 0, "半小时计时、尾巴或体力恢复不符");
         tick = 0;
-        for (int i = 0; i < 225; i++) At(StandingUp, ready);
+        for (int i = 0; i < 30; i++) At(Clearing, ready with { Cue = DeskCue.Scatter, Amount = i / 30f });
         tick = 0;
-        action = Stretching;
-        Gesture(Extend, 60);
-        Gesture(Hold, 60);
-        t.Expect(t.State.Pose.Tail.Heart.Y < t.State.Pose.Tail.Root.Y, "伸腰时未扬尾");
-        Gesture(Relax, 60);
-
+        for (int i = 0; i < 225; i++) At(StandingUp, default);
         tick = 0;
-        for (int j = cues.Length - 2; j >= 0; j--)
+        foreach (var motion in new[] { Extend, Hold, Relax })
+        for (int i = 0; i < 60; i++)
         {
-            var (cue, length) = cues[j];
-            for (int i = length; i > 0; i--) At(Clearing, ready with { Cue = cue, Amount = (float)i / length });
-        }
-        for (int i = 0; i < 15; i++)
-        {
-            t.Expect(t.State.Pose.Rest.Amount == i / 15f, "椅子未最后淡出");
-            At(Clearing, default, PropCue.Dismiss);
+            var pose = t.State.Pose;
+            t.Expect(pose.Rest is { Clip: RestClip.Align, Frame: 12 } && pose.Sit == 0, "伸腰未站直");
+            if (tick == 120) t.Expect(pose.Tail.Heart.Y < pose.Tail.Root.Y, "伸腰时未扬尾");
+            At(Stretching, new(DeskItem.None, DeskCue.None, 0, motion, i),
+                tick < 30 ? PropCue.Scatter : PropCue.None, tick < 30 ? tick / 30f : 0);
         }
         t.Expect(t.State.Activity == Departing, "撤物后未转身离开");
         t.Steps(30, f => t.Expect(f.Pose.Desk == default && f.Pose.Rest.Cue == PropCue.None, "离桌后仍有道具"));

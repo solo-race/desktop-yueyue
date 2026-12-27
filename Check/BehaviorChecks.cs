@@ -32,7 +32,7 @@ static partial class Checks
         int[] seeds = [1, 27, 164, 285];
         var activities = new HashSet<Activity>();
         var firstGoals = new HashSet<float>();
-        bool left = false, right = false, tired = false, rested = false, proud = false, drowsy = false;
+        bool left = false, right = false, tired = false, rested = false, drowsy = false;
         foreach (int seed in seeds)
         {
             var wide = new Trial(seed);
@@ -47,7 +47,8 @@ static partial class Checks
                 right |= f.Contact == Contact.Right;
                 tired |= last.Activity == Walking && f.Fatigue > last.Fatigue;
                 rested |= last.Activity == Seated && f.Fatigue < last.Fatigue;
-                proud |= f.Pose.Expression == Proud;
+                wide.Expect(f.Pose.Expression is not (Proud or Surprised) &&
+                    (f.Pose.Expression != Happy || f.Activity == Reading), "短程活动、召椅或到达不应触发奖赏或吃惊");
                 drowsy |= f.Pose.Expression == Drowsy;
                 wide.Expect(f.Grounded && f.Contact != Contact.None, "自主活动不应离地");
                 if (f.Activity == Walking)
@@ -68,10 +69,10 @@ static partial class Checks
                 && f.Activity is not (Turning or Walking), "不足一步的桌面反复转身或撞边"));
         }
         if (!activities.IsSupersetOf([Idle, Looking, Turning, Walking, Aligning, Summoning, SittingDown, Seated, StandingUp, Departing])
-            || firstGoals.Count < 2 || !(left && right && tired && rested && proud && drowsy))
+            || firstGoals.Count < 2 || !(left && right && tired && rested && drowsy))
             throw new InvalidOperationException($"seed={string.Join(',', seeds)} t={steps / Simulation.Hz}s 自主覆盖不足：" +
                 $"动作={string.Join(',', activities)} 首目标={string.Join(',', firstGoals)} 左右脚={left}/{right} " +
-                $"疲劳/恢复={tired}/{rested} 得意/犯困={proud}/{drowsy}");
+                $"疲劳/恢复={tired}/{rested} 犯困={drowsy}");
     }
 
     private static void InterruptWalk(Reason expected)
@@ -150,46 +151,26 @@ static partial class Checks
         shaken.Send(Pointer.Down, hand);
         shaken.Ramp(hand, far, 3);
         shaken.Ramp(far, hand, 3);
-        shaken.Expect(shaken.State.Pose.Expression == Surprised, "猛晃应先受惊");
-        bool raised = false;
-        shaken.Steps(30, f => raised |= f.Pose.Expression == Surprised &&
-            f.Pose.Tail.Heart.Y < f.Pose.Tail.Root.Y);
-        shaken.Expect(raised, "受惊后尾尖没有扬起");
+        shaken.Expect(shaken.State.Pose.Expression == Grumpy, "猛晃应引起不满而不是吃惊");
+        shaken.Steps(30, f => shaken.Expect(f.Pose.Expression == Grumpy, "停下猛晃时不满突然消失"));
         shaken.Send(Pointer.Up, hand);
         calm.Steps((int)shaken.State.Step);
         tapped.Steps((int)shaken.State.Step);
         Tap(tapped);
         Tap(shaken);
-        tapped.Expect(tapped.State.Pose.Expression == Happy, "平静时的这次轻点应开心");
+        tapped.Expect(tapped.State.Pose.Expression == Calm, "轻点不应触发开心");
         shaken.Expect(shaken.State.Pose.Expression == Grumpy, "同一轻点不应抹去不满");
-
-        static float Swing(Trial t)
+        tapped.Steps(60, f =>
         {
-            float min = float.MaxValue, max = float.MinValue;
-            t.Steps(60, f =>
-            {
-                float y = f.Pose.Tail.Heart.Y - f.Pose.Tail.Root.Y;
-                min = MathF.Min(min, y);
-                max = MathF.Max(max, y);
-            });
-            return max - min;
-        }
-        float normal = Swing(calm), happy = Swing(tapped);
-        tapped.Expect(normal > 0 && happy > normal, $"开心时尾尖摆幅应增大：平静={normal} 开心={happy}");
-        tapped.Expect(TailX(tapped.State) > 25 && TailX(calm.State) < -25,
-            "开心时应趁轻点的兴头换边，不必等待指针停留");
-        for (int i = 0; i < 14; i++)
-        {
-            Tap(tapped);
-            tapped.Steps(10);
-        }
-        tapped.Expect(tapped.State.Pose.Expression != Happy, "连续轻点无限延长开心");
+            calm.Steps(1);
+            tapped.Expect(f.Pose == calm.State.Pose, "无停留的单次轻点改变了心情或摆尾");
+        });
 
         float initial = shaken.State.Displeasure;
         shaken.Steps(Simulation.Hz);
         shaken.Expect(shaken.State.Pose.Expression == Grumpy &&
             shaken.State.Pose.Tail.Heart.Y > shaken.State.Pose.Tail.Root.Y + .34f * shaken.Sim.Size,
-            "受惊过去后，不满时尾尖应压低");
+            "猛晃放手后，不满时尾尖应压低");
         shaken.Until(f => f.Plan.Reason == Reason.Upset && f.Plan.Intent is Intent.Rest or Intent.Walk,
             5 * Simulation.Hz, "不满未影响下一次选择");
         shaken.Expect(shaken.State.Displeasure > 0 && shaken.State.Displeasure < initial, "不满应逐渐减弱");
@@ -373,11 +354,6 @@ static partial class Checks
 
         var t = new Trial(size: 240, desk: new Workspace(0, 0, 720, 520));
         float idle = Sway(t, 2 * Simulation.Hz - 1);
-        t.Until(f => f.Pose.Expression == Proud, 90 * Simulation.Hz, "没有得意地到达");
-        float entry = TailX(t.State);
-        t.Steps(Simulation.Hz);
-        t.Expect(t.State.Pose.Tail.Heart.Y < t.State.Pose.Tail.Root.Y, "得意时没有抬尾");
-        t.Expect(entry * TailX(t.State) < 0, "得意时没把扬起的尾尖展示到另一侧");
         t.Until(f => f.Pose.Expression == Drowsy, 90 * Simulation.Hz, "没有坐着犯困");
         t.Steps(36);
         float sleepy = Sway(t, 4 * Simulation.Hz);

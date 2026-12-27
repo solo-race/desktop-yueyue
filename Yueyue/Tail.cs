@@ -28,8 +28,8 @@ public sealed partial class Simulation
         // 开心时轻快甩过去，得意时先扬起，再慢慢展示到另一边。
         const int happySweep = 32, proudSweep = 52;
         var mood = Mood;
-        if (mood == Happy && happyUntil - step >= happySweep) return happySweep;
-        if (mood == Proud && age >= 14 && proudUntil - step >= proudSweep) return proudSweep;
+        if (mood == Happy && SmileTicks - reaction.Tick >= happySweep) return happySweep;
+        if (mood == Proud && reaction.Tick >= 14 && ReviewTicks - reaction.Tick >= proudSweep) return proudSweep;
         if (mood is not (Calm or Grumpy)) return 0;
         if (Attentive)
         {
@@ -82,8 +82,7 @@ public sealed partial class Simulation
         // 同一条摆动贯穿所有动作。心情改变节奏、幅度与抬尾量，不重置相位。
         (float rate, float swing, float lift) = Mood switch
         {
-            Surprised => (.72f, .90f, 1.22f),
-            Happy => (.83f, 1.56f, .31f),
+            Happy => (.59f, 1.06f, .28f),
             Proud => (.44f, 1.12f, 1.06f),
             Drowsy => (.18f, .62f, -.05f),
             Grumpy => (.32f + .32f * displeasure, 1 - .17f * displeasure, -.16f * displeasure),
@@ -127,7 +126,7 @@ public sealed partial class Simulation
         // 按住时身体可以停在半步，尾巴仍会逐渐回到轻摆。
         if (activity == Held) reach *= 1 - Progress;
         sway -= reach * .47f * tailLift;
-        // 受惊时已经扬起的尾尖不再叠加一次完整的落地回弹。
+        // 已经扬起的尾尖不再叠加一次完整的落地回弹。
         float kick = activity == Landing
             ? 1.4f * (1 - Math.Clamp(tailLift, 0, 1)) * MathF.Sin(MathF.PI * Progress) : 0;
         var lag = step == 0 ? Vector2.Zero :

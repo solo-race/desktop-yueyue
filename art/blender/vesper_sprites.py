@@ -17,19 +17,22 @@ INPUTS = {
 }
 
 
-def render(part, out, reuse, reuse_sit, *paths):
+def render(part, out, reuse, reuse_sit, actor, *paths):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from build import PINS, require_background
     require_background()
     from reed import atlas
     from vesper import desktop
 
-    inputs = dict(zip(INPUTS[part], map(Path, paths), strict=True))
+    inputs = dict(zip((actor, *INPUTS[part][1:]), map(Path, paths), strict=True))
+    sources = {key: PINS[key] for key in inputs}
+    # Both pinned characters use the same live Vesper stage. Never label
+    # the original atlas as 4D, including during partial reuse.
+    inputs['vesper-yueyue'] = inputs.pop(actor)
     if part == 'check-desk':
         from vesper.desk_check import check
         print(json.dumps(check(inputs)), flush=True)
         return
-    sources = {key: PINS[key] for key in inputs}
     sit = Path(reuse_sit) if reuse_sit else None
     # A resumed partial export must use the same set of carried-over keys.
     records = [sit / 'progress.jsonl', sit / 'motion.json'] if sit else []
@@ -55,21 +58,28 @@ def main():
     parser = argparse.ArgumentParser(description='按基准哈希导出 Vesper 桌宠图层，不保存场景。')
     parser.add_argument('part', choices=INPUTS)
     parser.add_argument('--inputs', type=Path, default=LOCAL / 'input')
+    parser.add_argument('--profile', type=Path, help='使用已选的 4D 人物，必须全套重导')
     parser.add_argument('--out', type=Path, help='local/output 下的新目录')
     parser.add_argument('--reuse', type=Path, help='同配方中断后，从原目录核验并复制完整姿态')
     parser.add_argument('--reuse-sit', type=Path, help='仅 rest：从完整起坐目录核验复用椅子和第 7–79 帧')
     parser.add_argument('--blender', default='blender')
     args = parser.parse_args()
     inputs = {key: (args.inputs / (key+'.blend')).resolve() for key in INPUTS[args.part]}
+    actor = 'vesper-4d' if args.profile else 'vesper-yueyue'
+    if args.profile:
+        if args.reuse_sit:
+            parser.error('4D 不能沿用原人物的顺裙像素')
+        inputs = {actor: args.profile.resolve(), **{k: inputs[k] for k in INPUTS[args.part][1:]}}
     check_inputs(inputs)
     cmd = background_command(args.blender, __file__)
     if args.part == 'check-desk':
         if args.out or args.reuse or args.reuse_sit:
             parser.error('check-desk 只测量几何，不导出图层或复用历史输出')
-        subprocess.run([*cmd, args.part, '', '', '', *inputs.values()], check=True)
+        subprocess.run([*cmd, args.part, '', '', '', actor, *inputs.values()], check=True)
         return
     out = (args.out or root / 'vesper-motion' / args.part).resolve()
-    if out.exists() or not out.is_relative_to(root) or out.is_relative_to(args.inputs.resolve()):
+    if (out.exists() or not out.is_relative_to(root) or out.is_relative_to(args.inputs.resolve())
+            or args.profile and out.is_relative_to(inputs[actor].parent)):
         parser.error('请使用 local/output 下、输入目录以外的新目录')
     if args.reuse_sit and args.part != 'rest':
         parser.error('--reuse-sit 只适用于 rest')
@@ -86,7 +96,7 @@ def main():
             path = reuse_sit / name
             if not path.is_file() or path.is_symlink():
                 parser.error(f'复用顺裙需要常规文件：{path}')
-    subprocess.run([*cmd, args.part, out, reuse or '', reuse_sit or '', *inputs.values()], check=True)
+    subprocess.run([*cmd, args.part, out, reuse or '', reuse_sit or '', actor, *inputs.values()], check=True)
     print(f'本地桌宠动作：{out}')
 
 

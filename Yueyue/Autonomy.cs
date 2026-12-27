@@ -14,14 +14,16 @@ public sealed partial class Simulation
     private const int SummonTicks = 108, HandFrames = 32, DismissTicks = 15;
     private const float SeatLeft = .4f, SeatRight = .45f, DeskRight = .76f;
     private TravelClip clip;
-    private int direction;
+    private int direction, remainingSteps;
     private float walkStart, startPhase, gait;
     private float pickupX;
+    private bool pickedUpDuringStop;
     private (Activity Activity, int Age, int Duration, Vector2 Velocity) paused;
 
     private void PauseGoal()
     {
         pickupX = feet.X;
+        pickedUpDuringStop = reaction.Kind == ReactionKind.LookBack;
         paused = (activity, age, duration, velocity);
     }
 
@@ -37,6 +39,13 @@ public sealed partial class Simulation
             else Stand(displeasure > .3f ? Reason.Upset : Reason.Released);
             return;
         }
+        // 按住警告不动只是暂停，包括长按后取消。不可因不满仍高便丢掉原活动。
+        if (Warning && drag.CanTap && !drag.Lifted && pickupX >= MinX && pickupX <= MaxX)
+        {
+            feet.X = pickupX;
+            (activity, age, duration, velocity) = paused;
+            return;
+        }
         bool stayed = activity != Landing && MathF.Abs(feet.X - pickupX) < .08f * Size && (tap || displeasure == 0);
         if (plan.TargetX is null && paused.Activity is Walking or Turning)
             Stand(Reason.WorkspaceChanged);
@@ -47,12 +56,14 @@ public sealed partial class Simulation
         {
             // 以拎起前的方向判断是否已越过终点，不追着刚刚经过的位置折返。
             float delta = target - feet.X;
-            if ((tap || MathF.Abs(feet.X - pickupX) < .0001f * Size) && pickupX >= MinX && pickupX <= MaxX)
+            // 有效的回望已在上面恢复。失效后即使工作区又变宽，也不能单独恢复旧收步。
+            if (!pickedUpDuringStop && (tap || MathF.Abs(feet.X - pickupX) < .0001f * Size) &&
+                pickupX >= MinX && pickupX <= MaxX)
             {
                 // 轻点的抖动不应换脚。原处放回时连同未完成的转身、收步一起恢复。
                 feet.X = pickupX;
                 (activity, age, duration, velocity) = paused;
-                plan = plan with { Reason = Reason.Resume };
+                if (!tap) plan = plan with { Reason = Reason.Resume };
             }
             else if (MathF.Abs(feet.X - pickupX) > 1.1f * Size || MathF.Abs(delta) > 2.7f * Size)
                 Stand(Reason.Relocated);
@@ -70,7 +81,7 @@ public sealed partial class Simulation
 
     private float RestX(float x, Intent intent)
     {
-        // 短休只需给点触留位；桌前还要容下起坐、伸腰时向前退让的整张桌子。
+        // 短休只需给点触留位；桌前还要容下整组道具和施法的光点。
         float min = desk.Left + MathF.Min(Size * SeatLeft, desk.Width / 2);
         float max = desk.Left + (desk.Width - Size * (intent == Intent.Rest ? SeatRight : DeskRight));
         return Math.Clamp(x, min, MathF.Max(min, max));
@@ -98,13 +109,13 @@ public sealed partial class Simulation
             }
             else if (!Interrupted && !invalid) feet.X = x;
         }
+        // 按住时原支撑点也可能被挤出工作区。只撤回失效的刹步，松手时仍可从新位置接回原路。
+        bool lostStop = activity == Held && reaction.Kind == ReactionKind.LookBack && (pickupX < MinX || pickupX > MaxX);
+        if (invalid && !Interrupted && DeskPlan) UnfoldFrom(activity, age);
+        if (invalid || lostStop) CancelReaction();
         if (!invalid) return;
         if (Interrupted) plan = new(ChairPlan ? plan.Intent : Intent.Idle, Reason.WorkspaceChanged);
-        else
-        {
-            if (DeskPlan) UnfoldFrom(activity, age);
-            Stand(Reason.WorkspaceChanged);
-        }
+        else Stand(Reason.WorkspaceChanged);
     }
 
     private void TickAutonomy()
@@ -125,14 +136,14 @@ public sealed partial class Simulation
         switch (activity)
         {
             case Aligning: Begin(Summoning, SummonTicks); break;
-            case Summoning when DeskPlan: Begin(Furnishing, FurnishTicks); break;
-            case Summoning or Furnishing: Begin(SittingDown, SitTicks); break;
-            case SittingDown when DeskPlan: Begin(plan.Intent == Intent.Read ? Reading : Working, SessionTicks); break;
+            case Summoning: Begin(SittingDown, SitTicks); break;
+            case SittingDown when DeskPlan: Begin(Furnishing, FurnishTicks); break;
             case SittingDown: Begin(Seated, random.Next(5 * Hz, 10 * Hz)); break;
-            case Seated or Reading or Working: Begin(StandingUp, SitTicks); break;
+            case Furnishing: Begin(plan.Intent == Intent.Read ? Reading : Working, SessionTicks); break;
+            case Reading or Working: Begin(Clearing, ScatterTicks); break;
+            case Seated or Clearing: Begin(StandingUp, SitTicks); break;
             case StandingUp when DeskPlan: Begin(Stretching, StretchTicks); break;
-            case Stretching: Begin(Clearing, ClearTicks); break;
-            case StandingUp or Clearing: Begin(Departing, AlignTicks); break;
+            case StandingUp or Stretching: Begin(Departing, AlignTicks); break;
             case Departing when DeskPlan: StartMovementBreak(); break;
             case Departing: Stand(Reason.Rested); break;
             case Looking when plan.Reason == Reason.MovementBreak: EndMovementBreak(); break;
@@ -226,6 +237,38 @@ public sealed partial class Simulation
         Begin(next is TurnOut or TurnIn ? Turning : Walking, ticks);
     }
 
+    // 从原终点倒数整步，找减速来得及、且左脚承重的最近过脚位。
+    // 原路线不截短；已经在收步或余程不足就用终点的双脚支撑回望。
+    private void RequestStop()
+    {
+        remainingSteps = 0;
+        if (clip != Stride) return;
+        int cruise = duration - RampTicks;
+        int steps = (cruise - Math.Max(age, RampTicks)) / (StrideTicks / 2);
+        float cycles = MathF.Abs(plan.TargetX!.Value - walkStart) / (Size * StrideLength);
+        if ((steps & 1) != ((int)MathF.Round(2 * (startPhase + cycles)) & 1)) steps--;
+        if (steps <= 0) return;
+        remainingSteps = steps;
+        if (age == cruise - steps * (StrideTicks / 2)) reaction = reaction with { Tick = 0 };
+    }
+
+    // 第 0 拍开始刹步，12 拍到过脚位，30 拍双脚站实。回望后先抬脚，
+    // 加速的前 18 拍还保留错开的脚印。若本来就到了，收回视线后直接转正。
+    private bool PauseTravel()
+    {
+        if (remainingSteps > 0 && reaction.Tick == 108)
+        {
+            StartTravel(Lift, RampTicks);
+            return true;
+        }
+        if (reaction.Tick == (remainingSteps > 0 ? 138 : 120))
+        {
+            FinishWarning();
+            return false;
+        }
+        return clip is PlantLeft or PlantRight && age == duration;
+    }
+
     private void TickTravel()
     {
         if (clip == Stride)
@@ -240,6 +283,9 @@ public sealed partial class Simulation
         {
             case TurnOut: StartTravel(Lift, 12); break;
             case Lift: BeginStride(); break;
+            case PlantLeft or PlantRight when reaction.Kind == ReactionKind.LookBack:
+                if (reaction.Tick < 0) reaction = reaction with { Tick = 0 };
+                break;
             case PlantLeft or PlantRight: StartTravel(TurnIn, TurnTicks); break;
             case TurnIn when plan.Reason == Reason.MovementBreak:
                 BreakLook();
@@ -249,7 +295,6 @@ public sealed partial class Simulation
                 Begin(Aligning, AlignTicks);
                 break;
             case TurnIn:
-                if (plan.Reason == Reason.Wander && random.Next(3) == 0) Celebrate();
                 Stand(Reason.Arrived);
                 break;
         }
@@ -270,26 +315,44 @@ public sealed partial class Simulation
         }
         gait = startPhase;
         StartTravel(Stride, (int)MathF.Round(cycles * StrideTicks) + RampTicks);
+        if (reaction is { Kind: ReactionKind.LookBack, Tick: < 0 }) RequestStop();
     }
 
     private void Walk()
     {
         // 匀速段每周期 72 步；积分速度求出位置，再由实际位移定相位。
         int cruise = duration - RampTicks;
-        int ramp = Math.Min(age, duration - age);
+        int skip = reaction is { Kind: ReactionKind.LookBack, Tick: <= RampTicks }
+            ? remainingSteps * (StrideTicks / 2) : 0;
+        int end = duration - skip;
+        int ramp = Math.Min(age, end - age);
         float progress = age - RampTicks / 2f;
         if (ramp < RampTicks)
         {
             float travelled = ramp * ramp / (2f * RampTicks);
-            progress = age == ramp ? travelled : cruise - travelled;
+            progress = age == ramp ? travelled : cruise - skip - travelled;
         }
         float target = plan.TargetX!.Value;
-        float x = age == duration ? target : walkStart + (target - walkStart) * (progress / cruise);
+        float x = walkStart + (target - walkStart) * (progress / cruise);
+        velocity.X = (target - walkStart) * (Hz / (float)cruise) * MathF.Min(1, ramp / (float)RampTicks);
+        if (skip > 0 && age >= end - RampTicks)
+        {
+            if (reaction.Tick < 0) reaction = reaction with { Tick = 0 };
+            // 异地放回后，原余程取整可能不到半拍误差。只在刹步内用两段等加速
+            // 消化它，起点速度不跳，停点仍踩在整步上。
+            float stop = target - direction * remainingSteps * (Size * StrideLength / 2);
+            float error = stop - (walkStart + (target - walkStart) * ((cruise - skip) / (float)cruise));
+            float t = ramp / (float)RampTicks;
+            float u = MathF.Min(t, 1 - t);
+            x += error * (t > .5f ? 2 * u * u : 1 - 2 * u * u);
+            velocity.X += error * (4 * Hz / (float)RampTicks) * u;
+            target = stop;
+        }
+        if (age == end) x = target;
         fatigue = MathF.Min(1, fatigue + MathF.Abs(x - feet.X) / Size * .14f);
         feet.X = x;
-        velocity.X = (target - walkStart) * (Hz / (float)cruise) * MathF.Min(1, ramp / (float)RampTicks);
         gait = (startPhase + MathF.Abs(x - walkStart) / (Size * StrideLength)) % 1;
-        if (age < duration) return;
+        if (age < end) return;
         StartTravel(gait is > .25f and < .75f ? PlantRight : PlantLeft, 18);
     }
 
@@ -316,7 +379,7 @@ public sealed partial class Simulation
             // 左脚在过脚位前后各支撑 .30 周期；右脚错开半个周期。
             if (clip == Stride) return gait is < .2f or > .8f ? Contact.Left
                 : gait is > .3f and < .7f ? Contact.Right : Contact.Both;
-            if (clip == Lift && age == 0) return Contact.Both;
+            if (clip == Lift && age == 0 || clip is PlantLeft or PlantRight && age == duration) return Contact.Both;
             return clip == PlantRight ? Contact.Right : Contact.Left;
         }
     }

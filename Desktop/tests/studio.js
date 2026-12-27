@@ -24,7 +24,7 @@ export function replay(root, area, ticks, workHint) {
 // 每次请求至多 250 ms；只在召唤、使用、休息和恢复附近逐拍取景。
 export const deskArea = {x: -1280.25, y: -53.25, width: 1280, height: 720};
 
-function intervals(step, end, stride) {
+export function intervals(step, end, stride) {
     const ticks = [];
     const us = n => Math.ceil(n * 1_000_000 / 60);
     while (step < end) {
@@ -36,10 +36,14 @@ function intervals(step, end, stride) {
 }
 
 export function deskJourney(root, work) {
-    const start = work ? 5841 : 6501;
+    const start = work ? 5873 : 5980;
+    const windows = [[-540, 540], [1680, 2040], [107760, 109920]];
+    // 工作第一次走动后继续，第二次才改做别的；同一进程再走完一段。
+    if (work)
+        windows.push([217320, 219020]);
     const ticks = [];
     let step = 0;
-    for (const [a, b] of [[-540, 540], [1680, 2040], [107760, 109920]]) {
+    for (const [a, b] of windows) {
         ticks.push(...intervals(step, start + a - 1, 15), ...intervals(start + a - 1, start + b, 1));
         step = start + b;
     }
@@ -52,8 +56,12 @@ export function deskJourney(root, work) {
             throw new Error(`桌前行程未逐拍采样：${t}`);
         return frame;
     };
-    if (at(0).activity !== (work ? 'Working' : 'Reading') || at(0).pose.rest.tick !== 0 ||
-        at(108000).activity !== 'StandingUp' || at(108225).activity !== 'Stretching')
+    if (at(-297).activity !== 'SittingDown' || at(-72).activity !== 'Furnishing' ||
+        at(0).activity !== (work ? 'Working' : 'Reading') || at(0).pose.rest.tick !== 0 ||
+        at(107939).pose.desk.motion !== (work ? 'Review' : 'CloseBook') ||
+        at(107940).pose.desk.motion !== 'Release' || at(107999).pose.rest.tick !== 107999 ||
+        at(108000).activity !== 'Clearing' || at(108030).activity !== 'StandingUp' ||
+        at(108255).activity !== 'Stretching' || at(108465).plan.reason !== 'MovementBreak')
         throw new Error('自主行程或半小时边界与桌前片段不符');
     return at;
 }
@@ -64,11 +72,12 @@ export function deskInput(root, work, frame, events) {
     return replay(root, deskArea, [...ticks, ...events], work).slice(ticks.length);
 }
 
-export function paintBody(cr, {pixels, x, y, width, height, sx, sy, opacity = 1}) {
+export function paintBody(cr, {pixels, x, y, width, height, sx, sy, angle = 0, opacity = 1}) {
     const pixbuf = GdkPixbuf.Pixbuf.new_from_bytes(pixels, GdkPixbuf.Colorspace.RGB,
         true, 8, width, height, width * 4);
     cr.save();
     cr.translate(x, y);
+    cr.rotate(angle);
     cr.scale(sx, sy);
     Gdk.cairo_set_source_pixbuf(cr, pixbuf, 0, 0);
     cr.paintWithAlpha(Math.round(opacity * 255) / 255);

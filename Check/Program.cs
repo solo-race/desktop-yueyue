@@ -7,6 +7,9 @@ try
     {
         Checks.FirstLift();
         Checks.TimelineAndGestures();
+        Checks.DragReactions();
+        Checks.WalkReactions();
+        Checks.Reactions();
         Checks.BehaviorAndStability();
         Checks.DeskActivities();
         Console.WriteLine("全部检查通过。");
