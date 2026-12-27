@@ -76,61 +76,80 @@ python3 art/blender/build.py vesper-sit
 
 ## 导出 Vesper 桌宠姿态
 
-[桌面版](../ubuntu.md)使用已选人物、顺裙落座和八件道具，不读取三个静态试姿。按[索引](index.yaml)的 `desktop_sprites.inputs` 准备十个 `键.blend` 文件，放入 `local/input/`。不重建人物、道具或起坐原片。
+[桌面版](../ubuntu.md)需要**同一个[已选 4D](profile.md)原件**、顺裙落座和八件道具，见[索引](index.yaml)的 `desktop_sprites.inputs`。下面的 `src` 指向该原件；若已有同一文件的私有副本，可改为 `local/input/vesper-4d.blend`。其余九个输入按 `键.blend` 放入 `local/input/`。不要求原始人物、三个静态试姿、参考模型或审片视频。不要拿新存盘的复建模型代替指定哈希。
 
-**先查接触，再审片。** 执行 `python3 art/blender/vesper_sprites.py check-desk`。该命令只在 Blender 后台[检查几何](../../art/blender/vesper/desk_check.py)，不渲染、不接受输出或复用目录。它核对原起坐与两种组合的净空、垂手和坐稳接缝、循环及倒序取样，再逐姿检查 296 个样本的鞋底、手腕、袖口、裙面和道具关系。夹页时两个指腹须在纸的两面；敲键时核对键位、压下与离键，并检查抬头朝向。输出距离单位 mm，腕角单位度。只测指定网格和采样拍，不保证所有表面在任意时刻都无自交。
+**先查接触，再审片。** 在仓库根用同一个 Bash 会话；`out` 必须是新目录，不在输入目录内。若从 PATH 启动，改用 `blender=blender`。
 
-正式导出前，用[同一套动作](../../art/blender/vesper/desk.py)低采样看关键帧和短回放。对已校验的输入创建 `take = Take(inputs)`，按 60 Hz 的局部拍调用 `take.pose(clip, tick)`，再用 `take.table.show(item, take.away, chair=True)` 摆上整组。平时取 `item = take.item`；伸腰分别用 `Book` 和 `Computer`，先把翻页或敲键取到第 0 拍，再取伸腰姿态。退让时须扩幅，不能按人物画布裁掉桌脚。
+```sh
+set -e
+src=local/output/vesper-profile-20261225-0655/revision-4d/Vesper-Profile.blend
+out=local/output/vesper-motion
+blender=/snap/blender/current/blender
+test ! -e "$out"
+python3 art/blender/check.py
+python3 art/blender/vesper_sprites.py check-desk --profile "$src" --blender "$blender"
+python3 art/blender/build.py vesper-reactions --input "vesper-4d=$src" --out "$out/model" --blender "$blender"
+```
+
+`check-desk` 只在 Blender 后台[检查几何](../../art/blender/vesper/desk_check.py)，不渲染、不接受输出或复用目录。它核对原起坐与两种组合的净空、垂手和坐稳接缝、循环及倒序取样，再逐姿检查 296 个样本的鞋底、手腕、袖口、裙面和道具关系。夹页时两个指腹须在纸的两面；敲键时核对键位、压下与离键，并检查抬头朝向。输出距离单位 mm，腕角单位度。只测指定网格和采样拍，不保证所有表面在任意时刻都无自交。
+
+单独复核原活动时，可用[同一套动作](../../art/blender/vesper/desk.py)低采样看关键帧和短回放。导出器校验 4D 后将它传入 `Take(inputs)` 的人物槽 `vesper-yueyue`，清单仍记 `vesper-4d`。按 60 Hz 的局部拍调用 `take.pose(clip, tick)`，再用 `take.table.show(item, take.away, chair=True)` 摆上整组。平时取 `item = take.item`；伸腰分别用 `Book` 和 `Computer`，先把翻页或敲键取到第 0 拍，再取伸腰姿态。退让时须扩幅，不能按人物画布裁掉桌脚。
 
 看翻页第 24、52、96 拍的夹页、过脊和松指衔接；看 F、J、D、K 依次受力、双手回悬和抬头；从双侧看抬臂、停留与落臂，特别检查腋下、折腕、袖口、裙面、鬓发和角。
 
 ### 复用与导出
 
-**只增加桌前动作时**，从符合基准的完整导出原样复制前三组，保持原 578 姿的编号、图像和记录。下例的 `src` 指向含这三组的目录，`out` 必须不存在：
+普通姿态直接用 `--profile` 指向 4D。反应使用同一原件 `--source` 和刚才生成并重开的 `--model` **目录**，其中 `Vesper-Reactions.blend` 保留中性待机、六组表情和特殊眼部控制。五组反应必须共用这一个文件，不能各自重建后拼接。两种导出器都支持 `--inputs 目录` 指定道具等输入。
 
 ```sh
-src=local/output/vesper-motion
-out=local/output/vesper-study
-mkdir "$out" &&
-  cp -R "$src/travel" "$src/rest" "$src/gesture" "$out/" &&
-  python3 art/blender/vesper_sprites.py desk --out "$out/desk"
+for part in travel rest gesture desk; do
+  python3 art/blender/vesper_sprites.py "$part" --profile "$src" \
+    --blender "$blender" --out "$out/layers/$part"
+done
+for part in fold walk read work drag; do
+  python3 art/blender/reaction_sprites.py "$part" --source "$src" --model "$out/model" \
+    --blender "$blender" --out "$out/layers/$part"
+done
 ```
 
-**没有可复用片源时**，按需分别导出四组：
+也可在完整导出前用[反应导出器](../../art/blender/reaction_sprites.py)单独复核：不传 `--out` 就逐姿求值检查、不渲染；要看小图可像下面这样按片名和从零起的片内索引抽样。终端打印对应的去重图片编号。抽样目录没有可用于打包或续算的记录。
 
 ```sh
-python3 art/blender/vesper_sprites.py travel
-python3 art/blender/vesper_sprites.py rest
-python3 art/blender/vesper_sprites.py gesture
-python3 art/blender/vesper_sprites.py desk
+python3 art/blender/reaction_sprites.py read --source "$src" --model "$out/model" \
+  --blender "$blender" --out "$out/proof-read" \
+  --sample Smile 21 --sample Bookmark:44:-1 14 --sample Bookmark:44:1:Shake 51
 ```
 
-[导出器](../../art/blender/vesper_sprites.py)支持 `--inputs 目录`、`--blender 可执行文件` 和 `--out 新目录`。默认分别写到 `local/output/vesper-motion/` 下的同名子目录。中断后在相同输入、Blender 构建和配方源码下用 `--reuse 原子目录 --out 新子目录`，按 `progress.jsonl` 核验并复制已完成的姿态；桌具底图会重绘。不要在原目录续写或修改校验记录。
+**中断后**，对中断的那一组沿用原参数，另加 `--reuse 原组目录`，把 `--out` 换成另一套新目录下的同名组。两种导出器都按 `progress.jsonl` 核验并复制已完成的姿态；组别、输入、Blender 构建、`art/blender/` 下全部 Python 源码以及反应组的模型哈希都须一致。椅子和桌具底图会重绘。其他已完成且匹配的组可原样复制到新父目录。校验失败就停止，不在原目录续写或修改校验记录。旧人物的像素不能混用；[普通导出器](../../art/blender/vesper_sprites.py)不带 `--profile` 的历史导出及 `rest --reuse-sit` 仅用于复核旧版。
+
+### 普通姿态与反应
 
 - `travel`：从保留角冠和鞋袜的已选人物导出 459 组站姿和双向步态。沿用[原有步法](#身体和衣发共用的姿态)，不再打包坐地试姿。
-- `rest`：[接步和起坐](../../art/blender/vesper/desktop.py)共 90 组。11 个换脚姿态连接正面和斜侧垂手站姿。起坐第 1–6 帧从垂手过渡到伸手顺裙，第 7–79 帧直接读取原片的 73 个绝对形态键，第 79–90 帧共用末姿。独立眼神裁片所需的活头部先与原片核对，允许误差 0.001 mm。椅子仅导出一张透明 `chair.png`，椅脚、座框、靠背和顶饰用同一机位投影。
+- `rest`：[接步和起坐](../../art/blender/vesper/desktop.py)共 90 组。11 个换脚姿态连接正面和斜侧垂手站姿。起坐第 1–6 帧从垂手过渡到伸手顺裙，第 7–79 帧直接读取原片的 73 个绝对形态键，第 79–90 帧共用末姿。只在比对原片时临时关闭活头部的 4D 深度和釉色，允许误差 0.001 mm；出图前恢复。椅子仅导出一张透明 `chair.png`，椅脚、座框、靠背和顶饰用同一机位投影。
 - `gesture`：[双臂动作](../../art/blender/vesper/point.py)使用人物原骨架，左手抬起点触，右臂稍后随动，袖口跟随骨骼。30 fps，第 0、32 帧共用斜侧垂手站姿，19–20 帧指腹接触，18 和 21 帧姿态相同，实际另导出 29 组。`tip` 取自食指末节蒙皮求值后的指腹表面点。只导出人物和坐标；Token、粒子、银线与椅子的显现由[桌面绘制端](../../Desktop/gnome/spell.js)按[模拟事件](../desktop-protocol.md#自主休息与起坐)生成。
 - `desk`：[按 30 fps 取样](../../art/blender/vesper/workbench.py)，只存两种伸手各 29 姿、翻页 60、交错敲键 48、抬头 41、伸腰 89。[打包](../../Desktop/pack.js)后新增索引 578–873。伸手两端引用坐稳和对应循环首姿，退手逆放；抬头两端引用敲键首姿，伸腰两端引用垂手站姿。[半小时活动](../desk-activities.md)复用这些片段，不烘焙整个时段、尾巴或魔法。
 
-若只改预备和施法双臂，且基准、机位、材质和顺裙未变，可从完整的 Vesper 导出复用 `travel`，并用 `rest --reuse-sit` 核对来源、帧序、椅子投影和图像校验记录。这样只渲染 11 个换脚姿态、6 个衔接姿态和 29 个手势姿态。下面假设原组在 `local/output/vesper-motion`，目标父目录尚不存在：
+另有 57 条可寻址的反应序列，共 2,951 个去重姿态。按[模拟回帧](../desktop-protocol.md#情绪与打扰)选择片段与相位，不播放试拍视频、不另计播放时间。
 
-```sh
-mkdir local/output/vesper-arms && cp -R local/output/vesper-motion/travel local/output/vesper-arms/
-python3 art/blender/vesper_sprites.py rest --reuse-sit local/output/vesper-motion/rest --out local/output/vesper-arms/rest
-python3 art/blender/vesper_sprites.py gesture --out local/output/vesper-arms/gesture
-```
+|组|独立姿态|接回原动作的方法|
+|---|---:|---|
+|[fold](../../art/blender/vesper/grip_reactions.py)|345|按打扰侧反向转头，左右两套抱胸都从正面站姿起落。|
+|[walk](../../art/blender/vesper/walk_reactions.py)|662|按行进方向和实际支撑相位逐拍减速、落脚、再起步；若已到终点，只在双脚站稳后回望。|
+|[read](../../art/blender/vesper/desk_reactions.py)|1,116|正文行内微笑用 Calm，不用 Happy。被打扰时保留摊开或翻页第 0、24、44、64、84、104 拍的手和纸，按打扰侧抬眼。|
+|[work](../../art/blender/vesper/desk_reactions.py)|320|得意用 Smug，在最后一次检查屏幕时点头。撤手扶桌另接四个键程交界和抬头中段，先看回屏幕再把双手放回键盘。|
+|[drag](../../art/blender/vesper/grip_reactions.py)|508|首次猛拽后沿用挣扎节拍，按力度选六档；脱力按横向滞后和纵向起伏选 9 × 5 姿态，不循环踢腿。宿主绕肩点倾斜身体。松手段 `Release` 以 `Limp[22]` 和 `Tug[0]` 为首尾，只另采 10 姿。|
 
-若中途续算 `rest`，除 `--reuse` 外还要保留同一个 `--reuse-sit` 来源。上述三组仍需配齐与垂手、坐稳接缝一致的 `desk` 组。
+前四组受扰时可在各自的保持姿势中插入[主动摇头](../../art/blender/vesper/refusal.py)，各 90 帧、30 fps。空瞳在全闭时交接，保持原来的抱臂、脚印、纸页或桌面支撑，不借用拖拽的脱力姿态。
 
 ### 打包与对位
 
-打包时用 `--sprites` 指向四组的共同父目录；每组都须有最终的 `motion.json`、`progress.jsonl` 及对应图像，不用符号链接。
+[打包](../../Desktop/package.py)时用 `--sprites "$out/layers"` 指向九组的共同父目录；每组都须有最终的 `motion.json`、`progress.jsonl` 及对应图像，不用符号链接。核对清单基准、五组反应共享的 `rig`、坐标及逐图校验记录；打包后只读映射普通与反应两份像素文件，不加载 Blender 模型。
 
-全身图和椅子均为 432 × 576 RGBA，落脚锚点为 (216, 562)，保持步幅不变并给角尖留空。每个身体姿态另有四张 128 × 80 眼部裁片。起坐期间固定 30° 斜侧机位与 4° 俯角；身体、椅子、尾根和鼠标区域共用这一坐标系。只在本机使用透明图和导出记录，不保存对输入场景的改动。
+全身图和椅子均为 432 × 576 RGBA，落脚锚点为 (216, 562)，保持步幅不变并给角尖留空。874 个普通姿态各有四张 128 × 80 眼部裁片。反应全身图逐张检查透明边缘和大小（小于 1 MiB），自带随头转动的眼神和眼睑，不能再盖普通眼片。起坐期间固定 30° 斜侧机位与 4° 俯角；身体、椅子、尾根和鼠标区域共用这一坐标系。尾巴依旧实时绘制。只在本机使用透明图和导出记录，不保存对输入场景的改动。
 
-`Desk.png`、`Book.png`、`Computer.png` 分别是空桌、桌与两本书、桌与电脑四件。三图按相同像素密度扩幅到 640 × 640，左上补 (104, 32)，打包时按原图坐标 (30, 237) 共裁 474 × 339。站立时桌具退让 600 mm，坐稳后余 180 mm，抬腕后归位。
+`Desk.png`、`Book.png`、`Computer.png` 分别是空桌、桌与两本书、桌与台式电脑四件。三图按相同像素密度扩幅到 640 × 640，左上补 (104, 32)，打包时按原图坐标 (30, 237) 共裁 474 × 339。原配方的让位量和清单中的 `slide` 仅供复核原导出；[桌面运行时](../desk-activities.md#固定桌具与遮挡)在坐稳后才按使用位置显形，不施加位移。合书复用最后一次翻页手势、空桌和同片合卷，不需另导出身体或粒子。
 
-归位的 173 姿另有 `编号-contact.png`：用人物遮罩渲染活动页、键帽和指间可见的桌具，替换前景原图 (96, 304) 起的 208 × 80 区域，含透明处；不要把裁片叠在静态纸页上。身体保留完整，拎起时可独立显示。用[连续动作预览](../ubuntu.md#连续动作预览)的 `desk` 模式对照 1×、2× 合成，离屏预览不代替桌面实测。
+普通桌前归位的 173 姿另有 `编号-contact.png`：用人物遮罩渲染活动页、键帽和指间可见的桌具，替换前景原图 (96, 304) 起的 208 × 80 区域，含透明处；不要把裁片叠在静态纸页上。阅读微笑、停页、工作点头沿用当拍的裁片；只有撤手扶桌及其摇头使用对应的新裁片。身体保留完整，拎起时可独立显示。用[连续动作预览](../ubuntu.md#连续动作预览)的 `desk` 模式对照桌前合成，`reactions` 模式用合成输入复核模拟触发与恢复。离屏预览不代替桌面实测或新组合的造型验收。
 
 ## Reed × Lune 独立试装
 

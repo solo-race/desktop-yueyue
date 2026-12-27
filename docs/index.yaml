@@ -18,6 +18,7 @@ modules:
       clock_and_workspace: Yueyue/Simulation.cs
       decisions: Yueyue/Autonomy.cs
       desk_activities: Yueyue/DeskActivity.cs
+      contextual_reactions: Yueyue/Reactions.cs
       gestures_and_physics: Yueyue/Motion.cs
       attention_and_pose: Yueyue/Pose.cs
       tail_motion: Yueyue/Tail.cs
@@ -33,6 +34,9 @@ modules:
       rest_and_interruptions: Check/RestChecks.cs
       desk_cycles: Check/DeskChecks.cs
       desk_interruptions: Check/DeskInterruptions.cs
+      reactions: Check/ReactionChecks.cs
+      walking_interruptions: Check/WalkReactions.cs
+      rough_drag: Check/DragReactions.cs
       demo: Check/Demo.cs
   desktop:
     project: Desktop/Desktop.csproj
@@ -57,6 +61,8 @@ modules:
       pipe_test: Desktop/tests/pipe.js
       renderer_test: Desktop/tests/render.js
       desk_test: Desktop/tests/desk.js
+      reaction_test: Desktop/tests/reactions.js
+      interaction_sequences: Desktop/tests/encounters.js
       offline_replay: Desktop/tests/studio.js
       motion_preview: Desktop/tests/reel.js
 commands:

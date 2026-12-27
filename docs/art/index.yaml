@@ -13,8 +13,10 @@ commands:
   help: [python3, art/blender/build.py, --help]
   build: [python3, art/blender/build.py, "<recipe>"]
   reed_sprites: [python3, art/blender/sprites.py]
-  vesper_sprites: [python3, art/blender/vesper_sprites.py, "<part>"]
-  check_desk: [python3, art/blender/vesper_sprites.py, check-desk]
+  vesper_sprites: [python3, art/blender/vesper_sprites.py, "<part>", --profile, "<vesper-4d>", --out, "<out>/layers/<part>"]
+  check_desk: [python3, art/blender/vesper_sprites.py, check-desk, --profile, "<vesper-4d>"]
+  reaction_model: [python3, art/blender/build.py, vesper-reactions, --input, "vesper-4d=<vesper-4d>", --out, "<out>/model"]
+  reaction_sprites: [python3, art/blender/reaction_sprites.py, "<part>", --source, "<vesper-4d>", --model, "<out>/model", --out, "<out>/layers/<part>"]
 activity_disturbances:
   base: vesper-reactions
   playback: art/blender/disturbance.py
@@ -41,7 +43,7 @@ desktop_sprites:
   desk_checks: art/blender/vesper/desk_check.py
   geometry_checks: art/blender/reed/motion_check.py
   bake: art/blender/reed/atlas.py
-  inputs: [vesper-yueyue, vesper-chair, vesper-sit, vesper-desk, vesper-book,
+  inputs: [vesper-4d, vesper-chair, vesper-sit, vesper-desk, vesper-book,
            vesper-volume, vesper-keyboard, vesper-monitor, vesper-tower, vesper-mouse]
   expressions: [open, half, blink, left, right]
   ground: [216, 562]
@@ -50,6 +52,14 @@ desktop_sprites:
   samples: {Front: 1, TurnOut: 41, Lift: 13, Stride: 105, PlantLeft: 19, PlantRight: 19,
             TurnIn: 41, Align: 13, Summon: 33, Sit: 90, BookReach: 31, ComputerReach: 31,
             TurnPage: 60, Type: 48, Review: 43, Stretch: 91}
+  reactions:
+    base: vesper-reactions
+    source: art/blender/reaction_sprites.py
+    fold_and_drag: art/blender/vesper/grip_reactions.py
+    walk: art/blender/vesper/walk_reactions.py
+    read_and_work: art/blender/vesper/desk_reactions.py
+    shake: art/blender/vesper/refusal.py
+    poses: {fold: 345, walk: 662, read: 1116, work: 320, drag: 508}
 materials:
   library: art/blender/materials/recipe/__init__.py
   presets: art/blender/materials/design/presets.json
@@ -132,7 +142,7 @@ recipes:
     checks: art/blender/vesper/face_check.py
     private_inputs: [vesper-yueyue]
   vesper-reactions:
-    purpose: 4D 连点避让与抓起拖拽，两条独立审片，不替换桌宠姿态
+    purpose: 4D 表情与特殊眼部控制，供独立审片和桌宠反应图层共用
     source: art/blender/vesper/reaction_face.py
     eye_materials: art/blender/vesper/reaction_ink.py
     arms: art/blender/vesper/reaction_arms.py
