@@ -2,13 +2,16 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Yueyue;
 
-if (args is not ([] or ["--detect-work"]))
+bool requestDetection = args is ["--detect-work", ..];
+var mode = requestDetection ? args[1..] : args;
+if (mode is not ([] or ["--live"] or ["--live", _]))
 {
-    Console.Error.WriteLine("用法：Desktop [--detect-work]");
+    Console.Error.WriteLine("用法：Desktop [--detect-work] [--live [记忆文件]]");
     return 2;
 }
-bool detectWork = args.Length != 0 && OperatingSystem.IsLinux();
+bool detectWork = requestDetection && OperatingSystem.IsLinux();
 TimeSpan nextProbe = TimeSpan.Zero;
+var live = mode.Length == 0 ? null : new LiveSession(mode.Length == 2 ? mode[1] : null);
 var json = new JsonSerializerOptions
 {
     PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -35,8 +38,14 @@ try
 
         var area = request.Area;
         var workspace = new Workspace(area.X, area.Y, area.Width, area.Height);
-        if (simulation is null) simulation = new Simulation(workspace, 240);
-        else simulation.SetWorkspace(workspace);
+        var elapsed = TimeSpan.FromMicroseconds(request.ElapsedUs);
+        if (simulation is null)
+            simulation = live?.Start(workspace, elapsed) ?? new Simulation(workspace, 240);
+        else
+        {
+            simulation.SetWorkspace(workspace);
+            live?.SyncClock(simulation, elapsed);
+        }
 
         // 每个偏移都相对同一帧起点；Advance 校验时间顺序、区间和有限坐标。
         var batch = events.AsSpan(0, request.Inputs.Length);
@@ -57,7 +66,7 @@ try
         }
         // 重放提示覆盖本段。实机在段末才知道的信号只影响下一段，暂停时不轮询。
         if (!detectWork) simulation.WorkHint = request.WorkHint;
-        simulation.Advance(TimeSpan.FromMicroseconds(request.ElapsedUs), batch);
+        simulation.Advance(elapsed, batch);
         var frame = simulation.State;
         if (detectWork && simulation.Elapsed >= nextProbe)
         {
@@ -65,10 +74,12 @@ try
             simulation.WorkHint = frame.Plan.Intent is not (Intent.Read or Intent.Work) && WorkSignal.Detect("/proc");
             nextProbe = simulation.Elapsed + TimeSpan.FromSeconds(30);
         }
+        live?.Save(simulation);
         Console.WriteLine(JsonSerializer.Serialize(frame, json));
         Console.Out.Flush();
         number++;
     }
+    if (simulation is not null) live?.Save(simulation, closing: true);
     return 0;
 }
 catch (Exception e) when (e is JsonException or ArgumentException)

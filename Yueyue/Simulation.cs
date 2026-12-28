@@ -22,8 +22,10 @@ public sealed partial class Simulation
     public float Size { get; }
     // 宿主在推进前提供的当前倾向；只在空闲决策点采样，不触发动作。
     public bool WorkHint { get; set; }
-    public Frame State => new(step, feet, velocity, facing, activity, Progress, OnFloor, Support,
-        plan, fatigue, displeasure, interactions, CurrentPose());
+    public Frame State => new(step, feet, velocity, facing, IsSleeping ? Sleeping : activity,
+        Progress, OnFloor, Support, plan, fatigue, displeasure, interactions, IsSleeping
+            ? CurrentPose() with { Expression = Expression.Drowsy, Blink = 1, Attentive = false, Eyes = default, Head = default }
+            : CurrentPose());
 
     public Simulation(Workspace workspace, float size, int seed = 27)
     {
@@ -56,8 +58,12 @@ public sealed partial class Simulation
                 throw new ArgumentException("输入须在当前时间段内按时间排序，坐标须有限。", nameof(inputs));
             while (TimeOf(step + 1) < input.At) Tick(onStep);
             Elapsed = input.At;
-            Observe(input);
+            if (plan.Intent == Intent.Sleep && input.Kind == Pointer.Down && HitTest(input.Position)) Wake();
+            if (plan.Intent != Intent.Sleep) Observe(input);
+            var before = interactions;
+            var interest = ActiveInterest;
             HandleDrag(input);
+            if (routineRandom is not null) LearnGesture(before, interest);
         }
         while (TimeOf(step + 1) <= end) Tick(onStep);
         Elapsed = end;
@@ -67,6 +73,7 @@ public sealed partial class Simulation
     {
         workspace.Validate();
         if (desk == workspace) return;
+        if (map is not null) SetActivityMap(null);
         bool grounded = OnFloor;
         bool sidesChanged = desk.Left != workspace.Left || desk.Width != workspace.Width;
         float oldX = feet.X;
@@ -85,16 +92,21 @@ public sealed partial class Simulation
     private void Tick(Action<Frame>? onStep)
     {
         Elapsed = TimeOf(++step);
-        if (Interrupted)
+        bool advanced = Interrupted || !PauseForReaction();
+        if (routineRandom is not null) LearnStep(advanced);
+        if (advanced)
         {
             age++;
-            TickMotion();
-        }
-        else if (!PauseForReaction())
-        {
-            age++;
-            TickAutonomy();
-            TickFeeling();
+            if (Interrupted) TickMotion();
+            else
+            {
+                if (routineRandom is null || !TickRest())
+                {
+                    if (map is null) TickAutonomy();
+                    else TickNavigation();
+                }
+                TickFeeling();
+            }
         }
         TickPose();
         onStep?.Invoke(State);
@@ -113,7 +125,7 @@ public sealed partial class Simulation
     private float Phase(Activity action, int ticks, int length) => action == Walking && clip == TravelClip.Stride
         ? gait : MathF.Min(1, (float)ticks / (length > 0 ? length : 15));
 
-    private bool OnFloor => feet.Y == desk.Floor;
+    private bool OnFloor => map is null ? feet.Y == desk.Floor : activity != Held && map.IsSafe(feet);
     private float Margin => MathF.Min(Size * .24f, desk.Width / 2);
     // 退手时长发向左展开近 .40 身高，伸腰时手臂向右约 .405。随原片
     // 收紧轮廓再释放余量；边界跟着动作拍而不是鼠标事件频率变化。

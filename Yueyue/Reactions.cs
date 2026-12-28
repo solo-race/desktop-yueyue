@@ -40,7 +40,7 @@ public sealed partial class Simulation
                 reaction = new(Smile, 0);
         }
         // 只有整段工作末尾的最后一次核对。抬头、确认、点头、收手仍在原来的 84 拍内。
-        else if (activity == Working && age == SessionTicks - Hz - ReviewTicks &&
+        else if (activity == Working && age == FocusLength - Hz - ReviewTicks &&
                  !Attentive && displeasure == 0 && moodRandom.Next(2) == 0)
             reaction = new(Nod, 0);
     }
@@ -74,8 +74,8 @@ public sealed partial class Simulation
         {
             Idle or Looking => Fold,
             Walking => LookBack,
-            Reading when age >= Hz && age < SessionTicks - Hz => Bookmark,
-            Working when age >= Hz && age <= SessionTicks - Hz - ReviewTicks + 38 => HandsOff,
+            Reading when age >= Hz && age < FocusLength - Hz => Bookmark,
+            Working when age >= Hz && age <= FocusLength - Hz - ReviewTicks + 38 => HandsOff,
             _ => None
         };
         if (kind == None) return;

@@ -23,14 +23,14 @@ public enum Activity
 {
     Idle, Looking, Turning, Walking, Aligning, Summoning, SittingDown, Seated, StandingUp, Departing,
     Held, Falling, Sliding, Landing,
-    Furnishing, Reading, Working, Stretching, Clearing
+    Furnishing, Reading, Working, Stretching, Clearing, Sleeping
 }
-public enum Intent { Idle, Look, Walk, Rest, Read, Work }
+public enum Intent { Idle, Look, Walk, Rest, Read, Work, Sleep }
 public enum Reason
 {
     Start, Pause, Curious, Wander, Tired, Rest, Rested, Arrived, Resume,
     Relocated, PassedTarget, WorkspaceChanged, Upset, Released,
-    FreeTime, Bored, WorkHint, MovementBreak, ResumeDesk, Refreshed
+    FreeTime, Bored, WorkHint, MovementBreak, ResumeDesk, Refreshed, Sleepy, Woken
 }
 public readonly record struct Plan(Intent Intent, Reason Reason, float? TargetX = null);
 

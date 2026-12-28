@@ -83,7 +83,7 @@ public sealed partial class Simulation
     {
         // 短休只需给点触留位；桌前还要容下整组道具和施法的光点。
         float min = desk.Left + MathF.Min(Size * SeatLeft, desk.Width / 2);
-        float max = desk.Left + (desk.Width - Size * (intent == Intent.Rest ? SeatRight : DeskRight));
+        float max = desk.Left + (desk.Width - Size * (intent is Intent.Read or Intent.Work ? DeskRight : SeatRight));
         return Math.Clamp(x, min, MathF.Max(min, max));
     }
 
@@ -123,6 +123,7 @@ public sealed partial class Simulation
         if (!DeskPlan)
         {
             if (deskDelay > 0) deskDelay--;
+            if (freeTicks > 0) freeTicks--;
             if (activity is Idle or Looking && !Attentive && idleTicks < BoredTicks) idleTicks++;
         }
         if (activity is Walking or Turning)
@@ -130,17 +131,28 @@ public sealed partial class Simulation
             TickTravel();
             return;
         }
-        if (activity is Seated or Reading or Working) fatigue = MathF.Max(0, fatigue - Dt * .17f);
+        if (activity == Seated || routineRandom is null && activity is (Reading or Working))
+            fatigue = MathF.Max(0, fatigue - Dt * .17f);
+        if (routineRandom is not null && activity is (Reading or Working)) deskTicks++;
         if (age < duration) return;
 
         switch (activity)
         {
             case Aligning: Begin(Summoning, SummonTicks); break;
             case Summoning: Begin(SittingDown, SitTicks); break;
+            case SittingDown when plan.Intent == Intent.Sleep: Begin(Seated, sleepTicks); break;
             case SittingDown when DeskPlan: Begin(Furnishing, FurnishTicks); break;
             case SittingDown: Begin(Seated, random.Next(5 * Hz, 10 * Hz)); break;
-            case Furnishing: Begin(plan.Intent == Intent.Read ? Reading : Working, SessionTicks); break;
+            case Furnishing: Begin(plan.Intent == Intent.Read ? Reading : Working, FocusLength); break;
+            case Reading or Working when routineRandom is not null: Begin(Looking, 2 * Hz); break;
             case Reading or Working: Begin(Clearing, ScatterTicks); break;
+            case Looking when DeskLook: FinishDeskLook(); break;
+            case Clearing when nextFocus != Intent.Idle:
+                plan = new(nextFocus, Reason.FreeTime);
+                SetFocus(nextFocus);
+                nextFocus = Intent.Idle;
+                Begin(Furnishing, FurnishTicks);
+                break;
             case Seated or Clearing: Begin(StandingUp, SitTicks); break;
             case StandingUp when DeskPlan: Begin(Stretching, StretchTicks); break;
             case StandingUp or Stretching: Begin(Departing, AlignTicks); break;
@@ -154,12 +166,16 @@ public sealed partial class Simulation
     private void Stand(Reason reason)
     {
         velocity = default;
+        route = [];
+        if (routineRandom is not null && DeskPlan) BeginFreeTime();
+        if (plan.Intent == Intent.Sleep) sleepTicks = 0;
         plan = new(Intent.Idle, reason);
         Begin(Idle, random.Next(Hz, 3 * Hz));
     }
 
     private void Decide()
     {
+        if (routineRandom is not null && TrySleep()) return;
         bool sulking = displeasure > .3f;
         float choice = random.NextSingle();
         if (fatigue >= .8f || choice < (sulking ? .55f : .08f + fatigue * .36f))
@@ -167,7 +183,7 @@ public sealed partial class Simulation
             StartSeat(Intent.Rest, sulking ? Reason.Upset : fatigue > .5f ? Reason.Tired : Reason.Rest);
             return;
         }
-        if (TryDeskActivity()) return;
+        if (routineRandom is null ? TryDeskActivity() : TryRoutineFocus()) return;
 
         // 给两侧留些余量。连一个短步都迈不开时，不在边界间反复转身。
         float left = (feet.X - MinX) / Size - .12f;
@@ -199,7 +215,7 @@ public sealed partial class Simulation
     private bool StartSeat(Intent intent, Reason reason)
     {
         // 由右缘 .24 走到 .76，最多三步。只选能站稳的完整半周期，不滑向边界。
-        bool withDesk = intent != Intent.Rest;
+        bool withDesk = intent is Intent.Read or Intent.Work;
         int inward = Math.Sign(RestX(feet.X, intent) - feet.X);
         float? target = null;
         if (inward != 0 && CanStep(inward))
@@ -242,7 +258,7 @@ public sealed partial class Simulation
     private void RequestStop()
     {
         remainingSteps = 0;
-        if (clip != Stride) return;
+        if (clip != Stride || map is not null) return;
         int cruise = duration - RampTicks;
         int steps = (cruise - Math.Max(age, RampTicks)) / (StrideTicks / 2);
         float cycles = MathF.Abs(plan.TargetX!.Value - walkStart) / (Size * StrideLength);

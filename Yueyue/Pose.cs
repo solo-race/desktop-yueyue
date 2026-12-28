@@ -55,7 +55,8 @@ public sealed partial class Simulation
         var rest = SampleRest(action, tick);
         unfold = new(rest.Clip, rest.Frame);
         var gesture = SampleDesk(action, tick);
-        deskExit = gesture.Motion == DeskMotion.None ? null : new(action, gesture.Motion, gesture.Tick, 0,
+        deskExit = gesture.Motion == DeskMotion.None ? null : new(action == Looking
+            ? plan.Intent == Intent.Read ? Reading : Working : action, gesture.Motion, gesture.Tick, 0,
             reaction.Kind == ReactionKind.None || reaction.Tick < 0 ? null : reaction);
         if (deskExit != null || LeavingWithoutReach) feet = Constrain(feet); // 缩窗也可能触发离座。
     }
@@ -221,6 +222,7 @@ public sealed partial class Simulation
             Aligning => new(RestClip.Align, frame, tick, PropCue.None, 0),
             Summoning => Summon(tick),
             SittingDown => new(RestClip.Sit, 1 + frame, tick, PropCue.Ready, 1),
+            Looking when DeskLook => new(RestClip.Sit, SitFrames, tick, PropCue.Ready, 1),
             Seated or Furnishing or Reading or Working or Clearing => new(RestClip.Sit, SitFrames, tick, PropCue.Ready, 1),
             // 普通短休保留原来的淡出；桌前活动等起身片放完，才在伸腰时消散空椅。
             StandingUp when !DeskPlan && tick >= SitTicks - DismissTicks => new(RestClip.Sit, SitFrames - frame, tick,
@@ -237,6 +239,7 @@ public sealed partial class Simulation
     private float Sit => Body.Action switch
     {
         SittingDown => Body.Phase,
+        Looking when DeskLook => 1,
         Seated or Furnishing or Reading or Working or Clearing => 1,
         StandingUp => 1 - Body.Phase,
         _ => 0

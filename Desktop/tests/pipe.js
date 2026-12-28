@@ -5,7 +5,11 @@ import {FramePipe} from '../gnome/pipe.js';
 const area = {x: 0, y: 0, width: 1280, height: 720};
 const frames = [];
 const errors = [];
-const pipe = new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error));
+const directory = GLib.dir_make_tmp('yueyue-pipe-XXXXXX');
+const memory = `${directory}/memory.json`;
+const start = () => new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error),
+    {detectWork: true, memoryFile: memory});
+const pipe = start();
 
 function check(ok, message) {
     if (!ok)
@@ -73,11 +77,12 @@ try {
 }
 check(pipe._process.get_successful() && !frames.length && !errors.length,
     '关闭时应完成在途 I/O、停止回调且子进程正常退出');
+check(GLib.file_test(memory, GLib.FileTest.IS_REGULAR), '正常关闭应保存到测试目录');
 
 // 冷读也占用唯一的在途名额。换工作区、停用时，迟到的贴图不能重新点亮旧画面。
 let finish, requests = 0;
 const loading = new FramePipe(ARGV[0], (frame, image) => frames.push([frame, image]),
-    error => errors.push(error), {prepare: frame => {
+    error => errors.push(error), {memoryFile: memory, prepare: frame => {
         requests++;
         return new Promise(resolve => { finish = () => resolve(frame.feet.x); });
     }});
@@ -119,7 +124,7 @@ check(loading._process.get_successful() && !frames.length && !errors.length,
 
 const missing = new Error('动作块读取失败');
 const broken = new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error),
-    {prepare: async () => { throw missing; }});
+    {memoryFile: memory, prepare: async () => { throw missing; }});
 broken.tick(area);
 await broken._flight;
 await broken.close();
@@ -127,7 +132,7 @@ check(broken._process.get_successful() && !frames.length && errors.length === 1 
     '读图失败只通知一次，不能投递缺图帧');
 
 // 故意发送非法工作区，子进程会在 stderr 明确拒绝第一行。
-const invalid = new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error));
+const invalid = start();
 invalid.tick({...area, width: 0});
 const failure = await receive().catch(error => error);
 invalid.tick(area);
@@ -136,10 +141,12 @@ check(invalid._process.get_exit_status() === 2 && errors.length === 1 && failure
     !frames.length, '子进程失败只通知一次且不再收发');
 
 // 在这个测试自己启动的进程上模拟卡死，验证关闭不依赖下一次主循环 tick。
-const stalled = new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error));
+const stalled = start();
 stalled._process.send_signal(19); // SIGSTOP on Ubuntu amd64
 stalled.tick(area);
 await stalled.close();
 check(stalled._process.get_if_signaled() && stalled._process.get_term_sig() === 9 &&
     !frames.length && errors.length === 1, '关闭时应回收卡死的子进程，不能再回调');
+GLib.unlink(memory);
+GLib.rmdir(directory);
 print('GJS ↔ Desktop: backpressure, drag, pause, shutdown and failure passed');

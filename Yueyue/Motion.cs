@@ -12,7 +12,7 @@ public sealed partial class Simulation
     private struct Drag
     {
         public TimeSpan Start, SampleTime;
-        public Vector2 Grip, UnclampedFeet, Sample, Speed;
+        public Vector2 Origin, Grip, UnclampedFeet, Sample, Speed;
         public (Vector2 Oldest, Vector2 Middle, Vector2 Latest) Positions;
         public Vector2 Sway;
         public float FastTravel, Trail;
@@ -28,10 +28,10 @@ public sealed partial class Simulation
         {
             drag = new Drag
             {
-                Start = input.At, SampleTime = input.At, Sample = feet, UnclampedFeet = feet,
+                Origin = feet, Start = input.At, SampleTime = input.At, Sample = feet, UnclampedFeet = feet,
                 Positions = (feet, feet, feet),
                 Grip = input.Position - feet, CanTap = OnFloor && !Interrupted,
-                Lifted = desk.Floor - feet.Y > .07f * Size
+                Lifted = map is null && desk.Floor - feet.Y > .07f * Size
             };
             if (!Interrupted) PauseGoal();
             velocity = default;
@@ -42,6 +42,8 @@ public sealed partial class Simulation
         if (input.Kind == Pointer.Move) FollowHand(input);
         else if (input.Kind is Pointer.Up or Pointer.Cancel) Release(input);
     }
+
+    private float LiftDistance => map is null ? desk.Floor - feet.Y : Vector2.Distance(drag.Origin, feet);
 
     private void FollowHand(Input input)
     {
@@ -55,7 +57,7 @@ public sealed partial class Simulation
         }
         drag.UnclampedFeet = next;
         feet = Constrain(next);
-        drag.Lifted |= desk.Floor - feet.Y > .07f * Size;
+        drag.Lifted |= LiftDistance > .07f * Size;
         if (drag.CanTap && (drag.Lifted || distance >= TapRadius))
         {
             // 不再是按住原姿的轻点。沿地面拖动也要放弃警告和待收的步子。
@@ -139,12 +141,12 @@ public sealed partial class Simulation
             gripExit = new(DragReaction, 0);
         if (input.Kind == Pointer.Up) FollowHand(input);
         ReleaseKind kind = ReleaseKind.Place;
-        drag.Lifted |= desk.Floor - feet.Y > .07f * Size;
+        drag.Lifted |= LiftDistance > .07f * Size;
         if (input.Kind == Pointer.Cancel) kind = ReleaseKind.Cancel;
         else if (drag.CanTap && !drag.Lifted && (input.At - drag.Start).TotalSeconds < .28)
         {
             kind = ReleaseKind.Tap;
-            feet.Y = desk.Floor;
+            if (map is null) feet.Y = desk.Floor;
         }
         else if (drag.Speed.Length() > 3.3f)
         {
@@ -157,9 +159,16 @@ public sealed partial class Simulation
             Releases = interactions.Releases + 1, LastRelease = kind,
             Taps = interactions.Taps + (kind == ReleaseKind.Tap ? 1 : 0)
         };
-        StopAtEdges();
-        if (!OnFloor || velocity.Y < 0) Begin(Falling);
-        else TouchDown();
+        if (map is not null)
+        {
+            PlaceOnMap(kind);
+        }
+        else
+        {
+            StopAtEdges();
+            if (!OnFloor || velocity.Y < 0) Begin(Falling);
+            else TouchDown();
+        }
         // 以恢复后的活动和相位判定打扰，不能在 Held 上抽签。松手后若已经脱离则物理优先。
         if (kind == ReleaseKind.Tap) ReactToTap(input.Position.X);
         else if (activity != paused.Activity || age != paused.Age) CancelReaction();

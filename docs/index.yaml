@@ -6,6 +6,8 @@ documents:
   development: AGENTS.md
   art: docs/art/index.yaml
   memory: docs/memory/index.yaml
+  daily_routine: docs/routine.md
+  navigation: docs/navigation.md
   desktop_protocol: docs/desktop-protocol.md
   desk_activities: docs/desk-activities.md
   ubuntu: docs/ubuntu.md
@@ -20,6 +22,13 @@ modules:
       decisions: Yueyue/Autonomy.cs
       desk_activities: Yueyue/DeskActivity.cs
       contextual_reactions: Yueyue/Reactions.cs
+      routine: Yueyue/Routine.cs
+      habit_learning: Yueyue/RoutineMemory.cs
+      daily_rhythm: Yueyue/DailyRhythm.cs
+      rest_cycle: Yueyue/RestCycle.cs
+      continuity: Yueyue/Continuity.cs
+      activity_map: Yueyue/ActivityMap.cs
+      navigation: Yueyue/Navigation.cs
       gestures_and_physics: Yueyue/Motion.cs
       attention_and_pose: Yueyue/Pose.cs
       tail_motion: Yueyue/Tail.cs
@@ -38,6 +47,11 @@ modules:
       reactions: Check/ReactionChecks.cs
       walking_interruptions: Check/WalkReactions.cs
       rough_drag: Check/DragReactions.cs
+      habit_learning: Check/MemoryChecks.cs
+      daily_routine: Check/RoutineChecks.cs
+      rest_cycle: Check/CycleChecks.cs
+      activity_map: Check/MapChecks.cs
+      navigation: Check/NavigationChecks.cs
       demo: Check/Demo.cs
   desktop:
     project: Desktop/Desktop.csproj
@@ -45,6 +59,7 @@ modules:
     sources:
       pipe: Desktop/Program.cs
       work_signal: Desktop/WorkSignal.cs
+      live_session: Desktop/LiveSession.cs
       test: Desktop/test_protocol.py
   gnome:
     depends_on: [desktop]
@@ -80,6 +95,8 @@ commands:
   build: [dotnet, build, Check, -c, Release]
   test: [dotnet, run, --project, Check, -c, Release, --, test]
   demo: [dotnet, run, --project, Check, -c, Release, --, demo, --seed, "27"]
+  routine: [dotnet, run, --project, Check, -c, Release, --, routine, --seed, "27"]
+  night: [dotnet, run, --project, Check, -c, Release, --, night, --seed, "27"]
   build_desktop: [dotnet, build, Desktop, -c, Release]
   test_desktop: [python3, Desktop/test_protocol.py, -v]
   package_gnome: [python3, Desktop/package.py]

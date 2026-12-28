@@ -3,9 +3,13 @@ using Yueyue;
 using static Yueyue.Activity;
 
 // 只从公开接口发送输入；每个场景只保留当前模拟。
-sealed class Trial(int seed = 27, float size = 100, Workspace? desk = null)
+sealed class Trial(int seed = 27, float size = 100, Workspace? desk = null,
+    TimeOnly? localTime = null, RoutineMemory memory = default)
 {
-    public Simulation Sim { get; } = new(desk ?? new Workspace(0, 0, 840, 500), size, seed);
+    private static readonly Workspace DefaultDesk = new(0, 0, 840, 500);
+    public Simulation Sim { get; } = localTime is { } time
+        ? new(desk ?? DefaultDesk, size, seed, time, memory)
+        : new(desk ?? DefaultDesk, size, seed);
     public Frame State => Sim.State;
     public Vector2 Hand => State.Feet + Sim.Size * new Vector2(.12f, -.68f);
 

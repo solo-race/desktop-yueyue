@@ -1,9 +1,14 @@
 """用真实 Release 子进程和管道检查桌面协议；不需要图形会话。"""
 
+from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import select
 import subprocess
+import sys
+import tempfile
+import time
 import unittest
 
 
@@ -274,6 +279,216 @@ class Protocol(unittest.TestCase):
                 self.assertEqual(len(result.stdout.splitlines()), 1)
                 self.assertIn("第 2 行", result.stderr)
                 self.assertNotIn("private-value", result.stderr)
+
+
+class LiveMemory(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "profile" / "memory.json"
+
+    def live(self, *lines, code=0):
+        result = subprocess.run([*COMMAND, "--live", self.file], input="\n".join(lines),
+                                text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, code, result.stderr)
+        self.assertEqual(len(result.stdout.splitlines()), len(lines) - (code == 2))
+        return result
+
+    def store(self, archive, hours_ago):
+        when = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
+        archive["savedUtc"] = when.isoformat().replace("+00:00", "Z")
+        self.file.write_text(json.dumps(archive))
+
+    @unittest.skipUnless(sys.platform == "linux", "GNOME 使用 XDG 数据目录")
+    def test_default_profile_and_replay_isolation(self):
+        # 跟扩展使用同样的参数，隔离用户存档。跨进程保留真实活动而不是测试写入的数值。
+        data = self.file.parent
+        file = data / "yueyue" / "memory.json"
+
+        def run(lines, *flags):
+            result = subprocess.run([*COMMAND, *flags], input=lines, capture_output=True,
+                                    text=True, check=True, timeout=10,
+                                    env=dict(os.environ, XDG_DATA_HOME=str(data)))
+            self.assertEqual(result.stderr, "")
+            return list(map(json.loads, result.stdout.splitlines()))
+
+        frames = run((request(250_000) + "\n") * 720, "--live")
+        self.assertEqual(frames[-1]["step"], 180 * 60)
+        original = file.read_bytes()
+        learned = json.loads(original)["memory"]
+        self.assertGreater(sum(learned[k]["preference"] for k in ("read", "work", "walk")), 0)
+        run(request(0, event("Down"), event("Up")))
+        self.assertEqual(file.read_bytes(), original)
+        first, = run(request(), "--live")
+        self.assertEqual(first["step"], 0)
+        restored = json.loads(file.read_text())["memory"]
+        for key in ("read", "work", "walk"):
+            self.assertAlmostEqual(restored[key]["preference"], learned[key]["preference"], delta=1e-5)
+
+    def test_restart_and_forgetting(self):
+        tap = request(0, event("Down"), event("Up"))
+        self.assertEqual(self.live(tap).stderr, "")
+        saved = json.loads(self.file.read_text())
+        self.assertEqual(set(saved), {"version", "savedUtc", "memory", "snapshot"})
+        self.assertEqual(saved["version"], 2)
+        self.assertTrue(saved["savedUtc"].endswith("Z"))
+        memory = saved["memory"]
+        self.assertEqual(set(memory), {"read", "work", "walk", "trust"})
+        self.assertGreater(memory["trust"], 0)
+        self.assertEqual(set(memory["read"]), {"preference", "cosine", "sine", "affinity"})
+        memory["read"].update(preference=.8, cosine=.3, affinity=-.5)
+
+        # 模拟离线及系统时钟回拨，不等待真实时间，也不补模拟步数。
+        for hours in (18, -18):
+            self.store(saved, hours)
+            run = self.live(request())
+            self.assertEqual(run.stderr, "")
+            frame = json.loads(run.stdout)
+            self.assertNotIn("memory", frame)
+            self.assertNotIn("snapshot", frame)
+            self.assertEqual((frame["step"], frame["interactions"]["taps"]), (0, 0))
+            restored = json.loads(self.file.read_text())["memory"]
+            social = .5 ** (max(0, hours) / 18)
+            habit = .5 ** (max(0, hours) / 168)
+            self.assertAlmostEqual(restored["trust"], memory["trust"] * social, delta=.0001)
+            self.assertAlmostEqual(restored["read"]["affinity"], -.5 * social, delta=.0001)
+            self.assertAlmostEqual(restored["read"]["preference"], .8 * habit, delta=.0001)
+            self.assertAlmostEqual(restored["read"]["cosine"], .3 * habit, delta=.0001)
+        self.assertEqual(list(self.file.parent.iterdir()), [self.file])
+
+    def test_upgrade_memory_only_archive(self):
+        self.live(request())
+        old = json.loads(self.file.read_text())
+        del old["snapshot"]
+        old["version"] = 1
+        old["memory"]["trust"] = .5
+        old["memory"]["walk"]["preference"] = .4
+        self.store(old, 18)
+        run = self.live(request())
+        self.assertEqual(run.stderr, "")
+        self.assertEqual(json.loads(run.stdout)["step"], 0)
+        upgraded = json.loads(self.file.read_text())
+        self.assertEqual(upgraded["version"], 2)
+        self.assertIn("snapshot", upgraded)
+        self.assertAlmostEqual(upgraded["memory"]["trust"], .25, delta=.0001)
+        self.assertAlmostEqual(upgraded["memory"]["walk"]["preference"],
+                               .4 * .5 ** (18 / 168), delta=.0001)
+
+    def test_restart_mid_sleep(self):
+        self.live(request())
+        archive = json.loads(self.file.read_text())
+        hour = 3600 * 60
+        archive["snapshot"].update(pressure=.5, exertion=.2, fatigue=.4, awakeTicks=0,
+                                   sleepTicks=6 * hour, remainingSleepTicks=5 * hour, freeTicks=0)
+        for gap in (-1, 2, 6):
+            with self.subTest(hours=gap):
+                self.store(archive, gap)
+                run = self.live(request(), request(250_000))
+                self.assertEqual(run.stderr, "")
+                first, second = map(json.loads, run.stdout.splitlines())
+                self.assertEqual((first["step"], second["step"]), (0, 15))
+                self.assertEqual(first["activity"] == "Sleeping", gap < 5)
+                if gap < 5:
+                    self.assertEqual((first["pose"]["rest"]["clip"], first["pose"]["rest"]["frame"]),
+                                     ("Sit", 90))
+                    self.assertEqual((first["pose"]["sit"], first["pose"]["blink"]), (1, 1))
+                snapshot = json.loads(self.file.read_text())["snapshot"]
+                remaining = max(0, (5 - max(0, gap)) * hour - 15)
+                self.assertAlmostEqual(snapshot["remainingSleepTicks"], remaining, delta=5 * 60)
+
+    def test_waking_is_checkpointed_before_exit(self):
+        self.live(request())
+        archive = json.loads(self.file.read_text())
+        archive["snapshot"].update(sleepTicks=216000, remainingSleepTicks=216000, freeTicks=0)
+        self.store(archive, 0)
+        # 故意让下一条请求出错，确认唤醒已保存，不依赖正常 EOF。
+        result = self.live(request(0, event("Down"), event("Up")), "{}", code=2)
+        self.assertEqual(json.loads(result.stdout)["plan"]["reason"], "Woken")
+        self.assertEqual(json.loads(self.file.read_text())["snapshot"]["sleepTicks"], 0)
+        self.assertEqual(json.loads(self.live(request()).stdout)["activity"], "Idle")
+
+    def test_restart_mid_reading(self):
+        self.live(request())
+        archive = json.loads(self.file.read_text())
+        archive["snapshot"].update(pressure=.1, exertion=.3, fatigue=.2, awakeTicks=18_000,
+                                   focus="Read", segmentTicks=600, routineTicks=2460,
+                                   deskTicks=2460, freeTicks=0)
+        self.store(archive, 1 / 60)
+        run = self.live(request())
+        self.assertEqual(run.stderr, "")
+        resumed = json.loads(run.stdout)
+        self.assertEqual((resumed["step"], resumed["activity"]), (0, "Reading"))
+        self.assertAlmostEqual(resumed["progress"], 10 / 33)
+        self.assertEqual(resumed["pose"]["desk"]["item"], "Book")
+        self.assertEqual(resumed["pose"]["desk"]["motion"], "Scan")
+        saved = json.loads(self.file.read_text())
+        self.assertEqual(saved["snapshot"]["deskTicks"], 2460)
+        self.assertEqual(saved["memory"]["read"]["preference"], 0)
+
+        self.store(archive, 1)
+        run = self.live(request())
+        self.assertEqual(run.stderr, "")
+        after = json.loads(run.stdout)
+        self.assertEqual((after["step"], after["activity"]), (0, "Idle"))
+        self.assertEqual(json.loads(self.file.read_text())["snapshot"]["deskTicks"], 0)
+
+    def test_pause_checkpoint(self):
+        # 锁屏时管道停发请求，解锁第一帧 elapsedUs=0。先检查存档，再发 EOF。
+        with subprocess.Popen([*COMMAND, "--live", self.file], text=True, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            def exchange(line):
+                child.stdin.write(line + "\n")
+                child.stdin.flush()
+                self.assertTrue(select.select([child.stdout], [], [], 5)[0], "没有及时回帧")
+                return json.loads(child.stdout.readline())
+
+            first = exchange(request(0, event("Down"), event("Up")))
+            time.sleep(1.1)
+            resumed = exchange(request(0, event("Cancel"), event("Leave")))
+            self.assertEqual(first["step"], resumed["step"])
+            self.assertGreater(json.loads(self.file.read_text())["memory"]["trust"], 0)
+            child.stdin.close()
+            self.assertEqual(child.wait(timeout=5), 0)
+            self.assertEqual(child.stderr.read(), "")
+
+    def test_checkpoint_before_abnormal_exit(self):
+        # 第 241 行出错，跳过正常退出时的最后一次保存。
+        tap = request(250_000, event("Down"), event("Up"))
+        run = self.live(tap, *([request(250_000)] * 239), "{}", code=2)
+        self.assertIn("第 241 行", run.stderr)
+        self.assertGreater(json.loads(self.file.read_text())["memory"]["trust"], 0)
+
+    def test_invalid_save_is_preserved(self):
+        self.live(request())
+        valid = self.file.read_text()
+        archive = json.loads(valid)
+        snapshot = archive.pop("snapshot")
+        incomplete = snapshot.copy()
+        del incomplete["pressure"]
+        for bad in ("{", "[]", "null", valid.ljust(4097), valid.replace('"version":2', '"version":3'),
+                    valid.replace('"version":2', '"version":1'), json.dumps(archive),
+                    json.dumps(archive | {"snapshot": None}),
+                    json.dumps(archive | {"snapshot": incomplete}),
+                    json.dumps(archive | {"snapshot": snapshot | {"pressure": 1.5}}),
+                    json.dumps(archive | {"snapshot": snapshot | {"remainingSleepTicks": 100}}),
+                    json.dumps(archive | {"snapshot": snapshot | {"focus": "Hold"}}),
+                    '{"version":1,' + valid[1:], '{"extra":0,' + valid[1:],
+                    valid.replace('"trust":0', '"trust":2'),
+                    valid.replace('"cosine":0,', ''), valid.replace("Z", "")):
+            with self.subTest(bad=bad[:80]):
+                self.assertNotEqual(bad, valid)
+                self.file.write_text(bad)
+                run = self.live(request())
+                self.assertIn("保留原文件", run.stderr)
+                self.assertEqual(json.loads(run.stdout)["step"], 0)
+                self.assertEqual(self.file.read_text(), bad)
+
+    def test_unwritable_save_keeps_protocol_running(self):
+        self.file.parent.write_text("not a directory")
+        run = self.live(request(), request(250_000))
+        self.assertIn("记忆存档", run.stderr)
+        self.assertEqual([json.loads(line)["step"] for line in run.stdout.splitlines()], [0, 15])
+        self.assertEqual(self.file.parent.read_text(), "not a directory")
 
 
 if __name__ == "__main__":

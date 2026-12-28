@@ -12,7 +12,7 @@ public sealed partial class Simulation
     private int deskDelay = DeskDelayTicks, idleTicks;
 
     private bool DeskPlan => plan.Intent is Intent.Read or Intent.Work;
-    private bool ChairPlan => plan.Intent == Intent.Rest || DeskPlan;
+    private bool ChairPlan => plan.Intent is Intent.Rest or Intent.Sleep || DeskPlan;
     private bool DeskFits => desk.Width >= (SeatLeft + DeskRight) * Size && desk.Height >= Size;
 
     private bool CanFocus => DeskFits && !Attentive && displeasure == 0 && fatigue < .8f;
@@ -64,7 +64,7 @@ public sealed partial class Simulation
 
     private void EndMovementBreak()
     {
-        if (CanFocus && deskRandom.Next(3) != 0 && StartSeat(plan.Intent, Reason.ResumeDesk)) return;
+        if (routineRandom is null && CanFocus && deskRandom.Next(3) != 0 && StartSeat(plan.Intent, Reason.ResumeDesk)) return;
         Stand(Reason.Refreshed);
     }
 
@@ -92,16 +92,17 @@ public sealed partial class Simulation
             var motion = tick < Hz ? DeskMotion.Extend : tick < 2 * Hz ? DeskMotion.Hold : DeskMotion.Relax;
             return new(DeskItem.None, DeskCue.None, 0, motion, tick % Hz);
         }
+        if (action == Looking && DeskLook) return Ready(DeskMotion.Release, Hz - 1);
         if (action is not (Reading or Working)) return default;
 
-        // 首尾各一秒伸手、收手。第 58 次翻动合上封面；第 290 轮打字结束后核对。
+        // 首尾各一秒伸手、收手，最后一次翻动合上封面。
         if (tick < Hz) return Ready(DeskMotion.Reach, tick);
-        if (tick >= SessionTicks - Hz) return Ready(DeskMotion.Release, tick - (SessionTicks - Hz));
+        if (tick >= FocusLength - Hz) return Ready(DeskMotion.Release, tick - (FocusLength - Hz));
         if (action == Reading)
         {
             int page = (tick - Hz) % 1860;
             if (page < 1740) return Ready(DeskMotion.Scan, page);
-            return Ready(tick >= SessionTicks - Hz - 120 ? DeskMotion.CloseBook : DeskMotion.TurnPage, page - 1740);
+            return Ready(tick >= FocusLength - Hz - 120 ? DeskMotion.CloseBook : DeskMotion.TurnPage, page - 1740);
         }
         int typing = (tick - Hz) % (TypeTicks + ReviewTicks);
         return typing < TypeTicks ? Ready(DeskMotion.Type, typing) : Ready(DeskMotion.Review, typing - TypeTicks);

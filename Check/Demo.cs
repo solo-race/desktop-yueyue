@@ -4,6 +4,86 @@ using static Yueyue.Activity;
 
 static class Demo
 {
+    public static void Routine(int seed)
+    {
+        TimeOnly start = new(16, 0);
+        Console.WriteLine($"月月 · seed={seed} · 每天 16:00 相处一小时，离线 23 小时。每两分钟若在阅读就轻点一次。");
+        Console.WriteLine("日   实际分钟（阅读 / 工作 / 迈步）   轻点    习惯份额（阅读 / 工作 / 散步）");
+        RoutineMemory memory = default;
+        for (int day = 1; day <= 7; day++)
+        {
+            var t = new Trial(seed + day - 1, localTime: start, memory: memory);
+            int read = 0, work = 0, walk = 0;
+            void Observe(Frame f)
+            {
+                if (f.Activity == Reading) read++;
+                if (f.Activity == Working) work++;
+                if (f.Pose.Travel.Clip == TravelClip.Stride) walk++;
+            }
+            for (int i = 0; i < 30; i++)
+            {
+                t.Steps(120 * Simulation.Hz, Observe);
+                if (t.State.Activity != Reading) continue;
+                t.Send(Pointer.Down, t.Hand);
+                t.Send(Pointer.Up, t.Hand);
+                t.Send(Pointer.Leave);
+            }
+            memory = t.Sim.Memory;
+            const double minute = 60 * Simulation.Hz;
+            Console.WriteLine($"{day,2}    {read / minute,5:F1} / {work / minute,5:F1} / {walk / minute,5:F1}" +
+                $"           {t.State.Interactions.Taps,2}        {memory.Read.Preference,6:P1} /" +
+                $" {memory.Work.Preference,6:P1} / {memory.Walk.Preference,6:P1}");
+            memory = memory.Fade(TimeSpan.FromHours(23));
+        }
+
+        Console.WriteLine("用同一份记忆比较各时段的空闲选择概率（阅读 / 工作 / 自由活动，非时间占比）");
+        foreach (int hour in new[] { 11, 16, 21 })
+        {
+            string Choices(RoutineMemory m)
+            {
+                var (read, work, free) = DailyRhythm.Weights(new(hour, 0), m, Intent.Idle, TimeSpan.Zero);
+                return $"{read:P0} / {work:P0} / {free:P0}";
+            }
+            Console.WriteLine($"{hour}:00   初见 {Choices(default)}   第八天 {Choices(memory)}" +
+                $"   再离线四周 {Choices(memory.Fade(TimeSpan.FromDays(28)))}");
+        }
+    }
+
+    public static void Night(int seed)
+    {
+        Workspace bounds = new(0, 0, 1000, 700);
+        Vector2 goal = new(900, 650);
+        var map = new ActivityMap(bounds, 100, [new(0, 0, 620, 700), new(520, 0, 480, 700)],
+            [new(650, 300, 50, 400)], [goal]);
+        var time = new TimeOnly(1, 0);
+        var t = new Trial(seed, desk: bounds, localTime: time);
+        t.Sim.SetActivityMap(map);
+        Console.WriteLine($"月月 · seed={seed} · 两个相连区域，障碍 x=650…700、y=300…700");
+        t.Until(f => f.Activity == Turning, 90 * Simulation.Hz, "没有出发");
+        var route = map.Route(t.State.Feet, goal);
+        Console.WriteLine($"自主出行：{t.State.Feet} → {string.Join(" → ", route)}");
+        t.Expect(t.Sim.Destination == goal, "没有选中安全点");
+        t.Until(f => f.Plan.Reason == Reason.Arrived, 60 * Simulation.Hz, "未能绕行");
+        Console.WriteLine($"{time.Add(t.Sim.Elapsed):HH:mm:ss} 抵达 {t.State.Feet}");
+
+        for (int i = 0; i < 3600 && t.State.Activity != Sleeping; i++)
+            t.Steps(Simulation.Hz);
+        t.Expect(t.State.Activity == Sleeping, "深夜未入睡");
+        var saved = t.Sim.Snapshot;
+        time = time.Add(t.Sim.Elapsed);
+        Console.WriteLine($@"{time:HH:mm:ss} 入睡，预计还睡 {Simulation.TimeOf(saved.RemainingSleepTicks):hh\:mm\:ss}");
+        var gap = TimeSpan.FromHours(2);
+        time = time.Add(gap);
+        var after = new Trial(seed, desk: bounds, localTime: time, memory: t.Sim.Memory);
+        after.Sim.SetActivityMap(map);
+        after.Sim.Restore(saved, gap);
+        var left = Simulation.TimeOf(after.Sim.Snapshot.RemainingSleepTicks);
+        Console.WriteLine($@"{time:HH:mm:ss} 离线两小时后重启：{after.State.Activity}，剩余 {left:hh\:mm\:ss}，步号 {after.State.Step}");
+        time = time.Add(left);
+        after.Sim.SyncClock(time, left);
+        Console.WriteLine($"{time:HH:mm:ss} 解锁：{after.State.Activity} · {after.State.Plan.Reason}，步号 {after.State.Step}");
+    }
+
     public static void Run(int seed)
     {
         var t = new Trial(seed);
@@ -21,7 +101,7 @@ static class Demo
 
             string action = f.Activity switch
             {
-                Idle => "站立", Looking => "张望",
+                Idle => "站立", Looking => "张望", Sleeping => "睡觉",
                 Turning => f.Pose.Travel.Clip == TravelClip.TurnIn ? "转回正面" : "转向侧面",
                 Walking => f.Pose.Travel.Clip switch
                 {
