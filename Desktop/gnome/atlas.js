@@ -1,5 +1,5 @@
-import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import {Blocks, regular} from './blocks.js';
 
 export const EYES = ['half', 'blink', 'left', 'right'];
 export const CYCLE = 72 * 24; // 每个匀速拍分为 24 份，记录累计位移。
@@ -7,14 +7,6 @@ export const PLATES = ['Desk', 'Book', 'Computer'];
 export const DESK_CROP = [30, 237, 474, 339]; // 扩幅前的原图坐标，共用一圈透明边。
 const PATCH = 128 * 80 * 4;
 const CONTACT = 208 * 80 * 4;
-
-function regular(path) {
-    const info = Gio.File.new_for_path(path).query_info('standard::type',
-        Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, null);
-    if (info.get_file_type() !== Gio.FileType.REGULAR)
-        throw new Error(`需要常规文件：${path}`);
-    return path;
-}
 
 function checkClips(clips) {
     // 校验每个索引，包括共用的接缝和原片末尾的停留帧。
@@ -180,14 +172,14 @@ function checkReactions({clips, poses}) {
 }
 
 class Reactions {
-    constructor(directory, data) {
+    constructor(directory, data, compact) {
         checkReactions(data);
         this.clips = data.clips;
         this.poses = data.poses;
         let offset = 0;
         for (const p of this.poses) {
             p.offset = offset;
-            p.size = p.crop[2] * p.crop[3] * 4;
+            p.size = compact ? 0 : p.crop[2] * p.crop[3] * 4;
             offset += p.size + (p.contact ? CONTACT : 0);
         }
         this._bytes = GLib.MappedFile.new(regular(`${directory}/reactions.rgba`), false).get_bytes();
@@ -202,7 +194,8 @@ class Reactions {
     image(index) {
         if (index !== this._lastIndex) {
             const {offset, size} = this.poses[index];
-            this._image = GLib.Bytes.new_from_bytes(this._bytes, offset, size);
+            this._image = this.blocks ? this.blocks.read(this.poses[index]).pixels
+                : GLib.Bytes.new_from_bytes(this._bytes, offset, size);
             this._lastIndex = index;
         }
         return this._image;
@@ -212,7 +205,9 @@ class Reactions {
 export class Atlas {
     constructor(directory) {
         const [, bytes] = GLib.file_get_contents(regular(`${directory}/motion.json`));
-        const {clips, poses, chair, desk, reactions} = JSON.parse(new TextDecoder().decode(bytes));
+        const {clips, poses, chair, desk, reactions, blocks} = JSON.parse(new TextDecoder().decode(bytes));
+        if (blocks !== undefined && !Array.isArray(blocks))
+            throw new Error('动作块目录不符');
         if (!Array.isArray(poses) || poses.length !== checkClips(clips))
             throw new Error('动作姿态数不符');
         // Reach 第 36 拍起手部和物品互有遮挡；伸腰时已没有桌面。
@@ -229,7 +224,8 @@ export class Atlas {
                 pose.contact !== (i >= firstDesk ? contacts.has(i) : undefined))
                 throw new Error(`动作裁幅或附着点不符：${i}`);
             pose.offset = offset;
-            offset += crop[2] * crop[3] * 4 + EYES.length * PATCH;
+            if (!blocks)
+                offset += crop[2] * crop[3] * 4 + EYES.length * PATCH;
         }
         checkChair(chair);
         checkDesk(desk);
@@ -253,29 +249,85 @@ export class Atlas {
         this.desk = desk;
         this.clips = clips;
         this.poses = poses;
-        this.reactions = new Reactions(directory, reactions);
+        this.reactions = new Reactions(directory, reactions, !!blocks);
+        if (blocks) {
+            this.blocks = new Blocks(directory, blocks, [...poses, ...reactions.poses], EYES.length);
+            this.reactions.blocks = this.blocks;
+        }
     }
 
-    // 只读映射。平视直接切片；换眼神时仅复制这一帧，不修改共享底图。
-    image(index, face) {
-        if (index !== this._lastIndex || face !== this._lastFace) {
-            const {offset, crop: [x, y, w, h], eye: [ex, ey]} = this.poses[index];
-            const size = w * h * 4;
-            let pixels = GLib.Bytes.new_from_bytes(this._bytes, offset, size);
-            if (face) {
-                const pos = offset + size + EYES.indexOf(face) * PATCH;
-                const patch = GLib.Bytes.new_from_bytes(this._bytes, pos, PATCH).get_data();
-                // get_data() 给出可写副本。直接把 Uint8Array 交给 GI 的 GBytes
-                // 入参，避免每换一张图再分配一整帧等待 GC 的原生缓冲区。
-                pixels = pixels.get_data();
-                for (let row = 0; row < 80; row++)
-                    pixels.set(patch.subarray(row * 512, (row + 1) * 512),
-                        ((ey - y + row) * w + ex - x) * 4);
-            }
+    frame(index, face) {
+        const pose = this.poses[index];
+        const {offset, crop: [x, y, w, h], eye: [ex, ey]} = pose;
+        const size = w * h * 4;
+        if (index !== this._lastIndex) {
+            this._body = this.blocks ? this.blocks.read(pose) : {
+                pixels: GLib.Bytes.new_from_bytes(this._bytes, offset, size),
+                rect: [ex - x, ey - y, 128, 80],
+            };
             this._lastIndex = index;
-            this._lastFace = face;
-            this._image = pixels;
+            this._lastFace = null;
         }
-        return this._image;
+        if (face !== this._lastFace) {
+            const {pixels, rect, eyes} = this._body;
+            let patch;
+            if (face) {
+                const n = EYES.indexOf(face);
+                const len = rect[2] * rect[3] * 4;
+                patch = eyes ? eyes.subarray(n * len, (n + 1) * len)
+                    : GLib.Bytes.new_from_bytes(this._bytes, offset + size + n * PATCH, PATCH).get_data();
+            }
+            this._frame = new Surface(pixels, w, rect, patch);
+            this._lastFace = face;
+        }
+        return this._frame;
+    }
+
+    image(index, face) {
+        return this.frame(index, face).pixels;
+    }
+
+    reaction(index) {
+        // 眼片是动作块的只读视图。进入自带表情的反应时不再挂着上一块。
+        this._body = this._frame = this._lastIndex = undefined;
+        return this.reactions.image(index);
+    }
+}
+
+// 底图始终只读。换姿态整张上传或离屏取样才装配全图。
+export class Surface {
+    constructor(base, stride, rect, patch) {
+        this.base = base;
+        this.stride = stride;
+        this.rect = rect;
+        this.patch = patch;
+    }
+
+    // 换回平视时也必须写回整个并集，不能只清除上一张的不透明像素。
+    get region() {
+        if (this.patch)
+            return this.patch;
+        const [x, y, w, h] = this.rect;
+        const src = this.base instanceof Uint8Array ? this.base : this.base.get_data();
+        const patch = new Uint8Array(w * h * 4);
+        for (let row = 0; row < h; row++) {
+            const i = ((y + row) * this.stride + x) * 4;
+            patch.set(src.subarray(i, i + w * 4), row * w * 4);
+        }
+        return patch;
+    }
+
+    get pixels() {
+        if (!this.patch)
+            return this.base;
+        if (!this._pixels) {
+            const [x, y, w, h] = this.rect;
+            const pixels = this.base instanceof Uint8Array ? this.base.slice() : this.base.get_data();
+            for (let row = 0; row < h; row++)
+                pixels.set(this.patch.subarray(row * w * 4, (row + 1) * w * 4),
+                    ((y + row) * this.stride + x) * 4);
+            this._pixels = pixels;
+        }
+        return this._pixels;
     }
 }

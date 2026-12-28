@@ -318,6 +318,7 @@ export function props(atlas, {cue, amount}, tip, origin, previous) {
             spell = {cue, motes, ...origin};
         }
         chair = {x: x + cx * scale, y: y + cy * scale, width, height, sx: scale, sy: scale,
+            reuse: !!atlas.blocks && pixels instanceof Uint8Array,
             edge, pixels, amount, motes, opacity: cue === 'Dismiss' ? 1 - amount : 1};
     }
     if (growing || ['Gather', 'Hover', 'Tap', 'Fly', 'Glow'].includes(cue)) {

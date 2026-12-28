@@ -1,4 +1,5 @@
 import Cairo from 'cairo';
+import {Surface} from './atlas.js';
 import {token, thread, spark, light, mix, reveal, scatter, stardust, GOLD, SILVER} from './spell.js';
 
 const TAU = 2 * Math.PI;
@@ -90,21 +91,13 @@ export function deskPose(clips, {desk, deskExit}, lead = 0) {
 function contact({crop: [x, y, w]}, plate, patch, {motion, tick}) {
     // 完整身体在后。替换前景对应的 RGBA（包括透明处），再由宿主一起缩放；
     // 否则静止的纸面和键帽仍然会挡住指腹。
-    const pixels = plate.get_data();
     const src = patch.get_data();
     // 36 拍开始有接触片，指尖尚未碰到物品。先让投影随手腕落下，
     // 50 拍起完整替换，早于第一处手指遮挡。收手时同路返回。
     const weight = Math.min(1, (reachFrame(motion, Math.floor(tick / 2)) - 17) / 8);
-    for (let row = 0; row < 80; row++) {
-        const i = row * 208 * 4;
-        const dst = ((304 - y + row) * w + 96 - x) * 4;
-        const line = src.subarray(i, i + 208 * 4);
-        if (weight === 1)
-            pixels.set(line, dst);
-        else
-            blend(pixels.subarray(dst, dst + line.length), line, weight);
-    }
-    return pixels;
+    const surface = new Surface(plate, w, [96 - x, 304 - y, 208, 80]);
+    surface.patch = weight === 1 ? src : blend(surface.region, src, weight);
+    return surface;
 }
 
 // 两张片含同一张桌。按预乘透明度混合，不叠画两遍桌脚或接触阴影。
@@ -192,18 +185,22 @@ export function furniture(atlas, {desk}, patch, origin, previous) {
         : cue === 'Top' ? mix(rail, model.top[1] - 30, amount) : null;
     const cover = item === 'Book' && (desk.motion === 'Release' || cue === 'Scatter') ? 120
         : desk.motion === 'CloseBook' ? desk.tick & ~1 : 0;
-    let pixels;
+    let pixels, surface;
     if (previous?.item === item && previous.cue === cue && previous.amount === amount &&
         previous.patch === patch && previous.cover === cover) {
-        pixels = previous.layer.pixels;
+        surface = previous.layer.surface;
+        if (!surface)
+            pixels = previous.layer.pixels;
         result.motes = previous.motes;
     } else if (edge !== null) {
         pixels = reveal({pixels: model.Desk, crop: model.crop}, edge);
     } else if (cue === 'Item') {
         pixels = amount === 0 ? model.Desk : amount === 1 ? model[item]
             : blend(model.Desk.get_data(), model[item].get_data(), amount);
+    } else if (atlas.blocks && patch && !cover && cue !== 'Scatter') {
+        surface = contact(model, model[item], patch, desk);
     } else {
-        pixels = patch ? contact(model, model[item], patch, desk)
+        pixels = patch ? contact(model, model[item], patch, desk).pixels
             : cover || cue === 'Scatter' ? model[item].get_data() : model[item];
         if (cover)
             pixels = closeBook(model, pixels, cover);
@@ -214,7 +211,8 @@ export function furniture(atlas, {desk}, patch, origin, previous) {
     result.edge = edge;
     result.patch = patch;
     result.layer = {x: x + cx * scale, y: y + cy * scale,
-        sx: scale, sy: scale, width, height, pixels};
+        sx: scale, sy: scale, width, height, surface, reuse: !!atlas.blocks && pixels instanceof Uint8Array,
+        get pixels() { return surface ? surface.pixels : pixels; }};
     return result;
 }
 

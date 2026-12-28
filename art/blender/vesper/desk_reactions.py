@@ -121,6 +121,27 @@ def _working():
     return tracks
 
 
+def work_holds(params):
+    """Match the entire shot, not just the hands or the direction of gaze."""
+    first, holds = {}, {}
+    for i, shot in enumerate(params):
+        c = shot.c
+        if shot.smile or c.action != 'Review':
+            continue
+        if shot.start in (0, 38) and 38 <= c.tick <= 50:
+            # Both Review and _release are stationary on this interval.
+            key = replace(shot, c=replace(c, tick=38), start=0)
+        elif shot.start == 38 and c.tick in (0, 80, 82):
+            # _from_key keeps Review 38; neither wrist is displaced.
+            key = replace(shot, c=replace(c, tick=0))
+        else:
+            continue
+        source = first.setdefault(key, i)
+        if source != i:
+            holds[i] = source, 'pose'
+    return holds
+
+
 def _from_key(take, start, tick):
     # Review normally joins K -> F. Ease the other three hover poses into
     # that same arc using the real wrist targets and curled finger bones.
@@ -198,7 +219,7 @@ def prepare(part, model, inputs):
     body = stage.parts[stage.body][0]
     held = None
 
-    def evaluate(shot):
+    def evaluate(shot, *, book_plate=False):
         nonlocal held
         c = shot.c
         take.table.show(study.item, chair=True)
@@ -232,6 +253,7 @@ def prepare(part, model, inputs):
         else:
             fit.check(g, c, live, values)
         take.table.show(None)
-        return g, take if part == 'work' and not shot.smile else None, None
+        plate = (part == 'work' and not shot.smile) or (part == 'read' and book_plate)
+        return g, take if plate else None, None
 
     return stage, tracks, evaluate

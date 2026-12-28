@@ -9,6 +9,7 @@ documents:
   desktop_protocol: docs/desktop-protocol.md
   desk_activities: docs/desk-activities.md
   ubuntu: docs/ubuntu.md
+  desktop_performance: docs/performance.md
 modules:
   simulation:
     project: Yueyue/Yueyue.csproj
@@ -53,6 +54,7 @@ modules:
       package: Desktop/package.py
       pack_motion: Desktop/pack.js
       atlas: Desktop/gnome/atlas.js
+      motion_blocks: Desktop/gnome/blocks.js
       frames: Desktop/gnome/pipe.js
       renderer: Desktop/gnome/render.js
       token_and_chair: Desktop/gnome/spell.js
@@ -64,6 +66,15 @@ modules:
       reaction_test: Desktop/tests/reactions.js
       interaction_sequences: Desktop/tests/encounters.js
       offline_replay: Desktop/tests/studio.js
+      atlas_test: Desktop/tests/atlas.js
+      asset_survey: Desktop/tests/survey.py
+      render_holds: Desktop/tests/holds.js
+      reading_layers: Desktop/tests/layers.js
+      performance_trace: Desktop/tests/trace.js
+      composite_comparison: Desktop/tests/compare.js
+      texture_test: Desktop/tests/textures.js
+      performance_runner: Desktop/tests/profile.py
+      offscreen_profile: Desktop/tests/profile.js
       motion_preview: Desktop/tests/reel.js
 commands:
   build: [dotnet, build, Check, -c, Release]

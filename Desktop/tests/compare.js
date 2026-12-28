@@ -1,0 +1,51 @@
+// 用两边各自的选片、特效和尾巴，在同一透明画布上对照最终合成，不写逐帧图片。
+import Cairo from 'cairo';
+import Gdk from 'gi://Gdk?version=4.0';
+import Gio from 'gi://Gio';
+import System from 'system';
+import {WIDTH, HEIGHT, paintPet} from './studio.js';
+
+const [original, current, trace] = ARGV;
+async function take(root) {
+    const effects = await import(Gio.File.new_for_path(root).get_child('render.js').get_uri());
+    if (effects.WIDTH !== WIDTH || effects.HEIGHT !== HEIGHT)
+        throw new Error('画布尺寸不符');
+    return {renderer: new effects.Renderer(`${root}/sprites`), effects};
+}
+
+function draw(frame, image, effects, scale) {
+    const w = WIDTH * scale, h = HEIGHT * scale;
+    const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, w, h);
+    const cr = new Cairo.Context(surface);
+    cr.scale(scale, scale);
+    paintPet(cr, frame, image, effects);
+    cr.$dispose();
+    const bytes = Gdk.pixbuf_get_from_surface(surface, 0, 0, w, h).read_pixel_bytes();
+    surface.finish();
+    return bytes;
+}
+
+const before = await take(original), after = await take(current);
+const stream = new Gio.DataInputStream({base_stream: Gio.File.new_for_path(trace).read(null)});
+let count = 0;
+for (;;) {
+    const [line] = stream.read_line_utf8(null);
+    if (line === null)
+        break;
+    const frame = JSON.parse(line.slice(line.indexOf(' ') + 1));
+    const a = before.renderer.prepare(frame);
+    const b = await after.renderer.prepareAsync(frame);
+    if (a.left !== b.left || a.top !== b.top)
+        throw new Error(`桌面原点不符：${count}`);
+    for (const scale of [1, 2]) {
+        if (!draw(frame, a, before.effects, scale).equal(draw(frame, b, after.effects, scale)))
+            throw new Error(`合成不符：${count} / ${frame.activity} / ${scale}×`);
+    }
+    if (++count % 30 === 0)
+        System.gc(); // 只在离屏审片时限制 Gdk 临时画布的存活期。
+}
+stream.close(null);
+after.renderer.cancel();
+if (!count)
+    throw new Error('缺少对照帧');
+print(`${count} composites identical at both 240 and 480 px`);

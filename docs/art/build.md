@@ -122,6 +122,50 @@ python3 art/blender/reaction_sprites.py read --source "$src" --model "$out/model
 
 **中断后**，对中断的那一组沿用原参数，另加 `--reuse 原组目录`，把 `--out` 换成另一套新目录下的同名组。两种导出器都按 `progress.jsonl` 核验并复制已完成的姿态；组别、输入、Blender 构建、`art/blender/` 下全部 Python 源码以及反应组的模型哈希都须一致。椅子和桌具底图会重绘。其他已完成且匹配的组可原样复制到新父目录。校验失败就停止，不在原目录续写或修改校验记录。旧人物的像素不能混用；[普通导出器](../../art/blender/vesper_sprites.py)不带 `--profile` 的历史导出及 `rest --reuse-sit` 仅用于复核旧版。
 
+### 4D 保持段与逐张对照
+
+默认只复用本次导出中已经过校验的图，不改帧号和停留时间。点触 29 姿与顺裙前 6 帧只复用各自固定机位的四张眼片（顺裙用第 7 帧，不延伸到第 8 帧）。身体、指尖仍逐姿生成。翻页 84–90 拍、抬头 38–50 拍在原动作内各自保持；撤手扶桌还须[匹配完整表情、视线、手腕与头部姿态](../../art/blender/vesper/desk_reactions.py)。保持整姿时连同接触片复用。仍逐姿求值、读取透明度、重算命中与投影，逐号写校验。**加 `--no-holds` 退回逐张独立渲染**，续算时同样要保持此选项一致。
+
+先用原九组目录 `reference` 和同一 `model` 复核所有涉及的 59 姿。以下在 Bash 运行，`proof` 须为新目录；`--sample-holds` 只生成 PNG 和稀疏坐标 `samples.json`，不能打包或续算：
+
+```bash
+set -e
+reference=local/output/runtime-20261226T142812Z/complete
+model=local/output/runtime-20261226T142812Z/model
+proof=local/output/holds-proof
+test ! -e "$proof"
+gjs -m Desktop/tests/holds.js "$reference"
+for mode in full held; do
+  flags=(--sample-holds --blender "$blender")
+  if [[ $mode == full ]]; then flags+=(--no-holds); fi
+  for part in gesture rest desk; do
+    time python3 art/blender/vesper_sprites.py "$part" --profile "$src" \
+      "${flags[@]}" --out "$proof/$mode/$part"
+  done
+  time python3 art/blender/reaction_sprites.py work --source "$src" --model "$model" \
+    "${flags[@]}" --out "$proof/$mode/work"
+done
+gjs -m Desktop/tests/holds.js --samples "$reference" "$proof/held" "$proof/full"
+```
+
+按 Blender 成功保存的 `Saved:` 行计独立渲染，不按输出文件计。小样 270 → 60 次。核对 210 张复用图与来源文件字节一致，投影与原片一致。原片内替换和同机重绘 A/B 分别要求 8 位直通 alpha 完全相同、每张至多 16 个像素 RGB 相差 1。超限须查明原因，不能调高容差。
+
+配对测试还逐一比对两轮各 270 张图与历史原片，要求 alpha 相同、RGB 最大差 1，分别报告相差的像素数和超出 16 个像素的图。省略最后的 `"$proof/full"` 可做更严格的跨次诊断，直接对历史原片执行同一 16 像素门槛；它同时计入了**重新渲染同一姿态**的波动，不能单独归因为复用。
+
+实测使用 i7-7700K、Blender 5.3.1 CPU，按同机配对命令计独立进程墙钟，含加载和逐姿检查，不是全套导出时间：
+
+|59 姿抽样|独立次数 → 保持段次数|独立秒 → 保持段秒|
+|---|---:|---:|
+|点触 29 姿|145 → 33|248.79 → 116.84|
+|顺裙 7 姿|35 → 11|72.29 → 43.18|
+|桌前 11 姿|66 → 12|128.55 → 39.38|
+|工作 12 姿|24 → 4|102.93 → 61.86|
+|合计|270 → 60|552.56 → 261.26|
+
+两组导出与配对检验均退出 0。原片内、重绘配对各有 108/210 张完全相同，余下合计分别有 229、255 个像素 RGB 相差 1（共 6,805,248 像素），alpha 和手部接触一致。用两组全部输出对照历史原片分别有 322、495 个像素相差 1。历史单边诊断退出 1：桌前第 101 图有 17 个像素相差 1；独立重绘的来源图 100 本身也有 17 个，未放宽配对门槛。对 247 组合成（含四种眼片、椅子或桌具）作预乘双线性缩放，站高 240 / 480 配对偏差峰值均为 1，alpha 不变。顺裙第 8 帧即使眼部投影仍相同，眼片已有数百像素偏差，不复用。
+
+原九组保存日志与 7,776 张 PNG 逐一对应；各进程最后一次保存的时间戳之和 37,361.68 秒，不是本次重渲墙钟。默认配方完整新导出按已验证区间推算 **7,566 次**，少 210 次（136 张眼片、9 × 6 张普通桌前、10 × 2 张工作反应），仍交付 7,776 张图。没为推算重渲其余数千张，也没用新拍替换原资产。局部烘焙第二种外观见[阅读分层试验](layers.md)，不计入此数。
+
 ### 普通姿态与反应
 
 - `travel`：从保留角冠和鞋袜的已选人物导出 459 组站姿和双向步态。沿用[原有步法](#身体和衣发共用的姿态)，不再打包坐地试姿。
@@ -143,7 +187,7 @@ python3 art/blender/reaction_sprites.py read --source "$src" --model "$out/model
 
 ### 打包与对位
 
-[打包](../../Desktop/package.py)时用 `--sprites "$out/layers"` 指向九组的共同父目录；每组都须有最终的 `motion.json`、`progress.jsonl` 及对应图像，不用符号链接。核对清单基准、五组反应共享的 `rig`、坐标及逐图校验记录；打包后只读映射普通与反应两份像素文件，不加载 Blender 模型。
+[打包](../../Desktop/package.py)时用 `--sprites "$out/layers"` 指向九组的共同父目录；每组都须有最终的 `motion.json`、`progress.jsonl` 及对应图像，不用符号链接。核对清单基准、五组反应共享的 `rig`、坐标及逐图校验记录；默认按块读身体和眼片，只映射家具与接触片；给打包命令加 `--raw` 则回到整套普通与反应两份像素映射。两者都不加载 Blender 模型。
 
 全身图和椅子均为 432 × 576 RGBA，落脚锚点为 (216, 562)，保持步幅不变并给角尖留空。874 个普通姿态各有四张 128 × 80 眼部裁片。反应全身图逐张检查透明边缘和大小（小于 1 MiB），自带随头转动的眼神和眼睑，不能再盖普通眼片。起坐期间固定 30° 斜侧机位与 4° 俯角；身体、椅子、尾根和鼠标区域共用这一坐标系。尾巴依旧实时绘制。只在本机使用透明图和导出记录，不保存对输入场景的改动。
 

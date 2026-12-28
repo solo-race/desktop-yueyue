@@ -4,8 +4,11 @@ import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {Atlas, EYES, PLATES, DESK_CROP} from './gnome/atlas.js';
+import {aligned, BLOCK_SIZE} from './gnome/blocks.js';
 
-const [source, destination] = ARGV;
+const [source, destination, mode] = ARGV;
+if (mode !== undefined && mode !== '--raw')
+    throw new Error('未知图集格式');
 
 function png(name, width, height) {
     const surface = Cairo.ImageSurface.createFromPNG(`${source}/${name}.png`);
@@ -17,7 +20,7 @@ function png(name, width, height) {
     return pixels;
 }
 
-function writeLayer(out, name, eye, plate = false) {
+function layer(name, eye, plate = false) {
     const [width, height] = plate ? [640, 640] : [432, 576];
     const pixels = png(name, width, height);
     let left = width, top = height, right = 0, bottom = 0;
@@ -59,12 +62,97 @@ function writeLayer(out, name, eye, plate = false) {
         const p = ((y + row) * width + x) * 4;
         body.set(pixels.subarray(p, p + w * 4), row * w * 4);
     }
-    out.write_all(body, null);
-    if (eye) {
-        for (const face of EYES)
-            out.write_all(png(`${name}-${face}`, 128, 80), null);
+    return {crop, body};
+}
+
+function sparse(words) {
+    let end = Math.ceil(words.length / 32);
+    const data = new Uint32Array(end + words.length);
+    for (let i = 0; i < words.length; i++) {
+        if (words[i]) {
+            data[i >>> 5] |= 1 << (i & 31);
+            data[end++] = words[i];
+        }
     }
-    return crop;
+    return new Uint8Array(data.buffer, 0, end * 4);
+}
+
+// 四种眼神取与底图逐通道不同的并集。换回平视或另一种眼神时，
+// 这一整块都会被覆盖，不会留下前一张的边缘。
+function eyes(out, {body, pose: {eye, crop: [x, y, w]}, patches}) {
+    const base = new Uint32Array(body.buffer);
+    let l = 128, t = 80, r = 0, b = 0;
+    for (let j = 0; j < 80; j++) {
+        const row = (eye[1] - y + j) * w + eye[0] - x;
+        for (let i = 0; i < 128; i++) {
+            if (patches.some(p => p[j * 128 + i] !== base[row + i])) {
+                l = Math.min(l, i);
+                t = Math.min(t, j);
+                r = Math.max(r, i + 1);
+                b = Math.max(b, j + 1);
+            }
+        }
+    }
+    if (r <= l || b <= t)
+        throw new Error('四张眼片与平视完全相同');
+    const rect = [l, t, r - l, b - t];
+    for (const patch of patches)
+        out.write_all(new Uint8Array(aligned(patch, [0, 0, 128, 80], rect).buffer), null);
+    return rect;
+}
+
+function writeBlock(frames) {
+    const block = [];
+    const out = file(`${manifest.blocks.length}.block`);
+    const anchor = frames[Math.floor(frames.length / 2)];
+    try {
+        for (const frame of frames) {
+            const body = new Uint32Array(frame.body.buffer);
+            let data = sparse(body);
+            let sign = 1;
+            if (frame !== anchor) {
+                const delta = aligned(new Uint32Array(anchor.body.buffer), anchor.pose.crop, frame.pose.crop);
+                for (let i = 0; i < delta.length; i++)
+                    delta[i] ^= body[i];
+                const diff = sparse(delta);
+                // 快速动作通常独立更小；少量节省不值得冷跳转时多解一张。
+                if (diff.length < data.length * .94) {
+                    data = diff;
+                    sign = -1;
+                }
+            }
+            out.write_all(data, null);
+            const rect = frame.patches ? eyes(out, frame) : [];
+            block.push([sign * data.length / 4, ...rect]);
+        }
+    } finally {
+        out.close(null);
+    }
+    manifest.blocks.push(block);
+}
+
+function writePoses(out, part, poses) {
+    // 普通姿态另有四张眼片，挣扎的帧间变化也大。缩短这两类的分块读取；
+    // 首屏只需正面，不连带预读左转。其余反应保留较长的复用窗口。
+    const limit = poses[0].eye || part === 'drag' ? 4 : BLOCK_SIZE;
+    const frames = [];
+    for (const [i, pose] of poses.entries()) {
+        const name = `${part}/${i}`;
+        const {crop, body} = layer(name, pose.eye);
+        pose.crop = crop;
+        const patches = pose.eye && EYES.map(face => new Uint32Array(png(`${name}-${face}`, 128, 80).buffer));
+        if (manifest.blocks) {
+            frames.push({pose, body, patches});
+            if ((part === 'travel' && i === 0) || frames.length === limit || i + 1 === poses.length)
+                writeBlock(frames.splice(0));
+        } else {
+            out.write_all(body, null);
+            for (const patch of patches ?? [])
+                out.write_all(new Uint8Array(patch.buffer), null);
+        }
+        if (!pose.eye && pose.contact)
+            out.write_all(png(`${name}-contact`, 208, 80), null);
+    }
 }
 
 function read(part) {
@@ -100,16 +188,18 @@ const manifest = {
     chair: rest.chair,
     desk: {slide, legs, rail, top, book, computer, crop: DESK_CROP},
 };
+if (mode !== '--raw')
+    manifest.blocks = [];
 const file = name => Gio.File.new_for_path(`${destination}/${name}`).create(Gio.FileCreateFlags.NONE, null);
 const output = file('pixels.rgba');
 try {
-    for (const [part, {poses}] of Object.entries({travel, rest, gesture, desk})) {
-        for (const [index, pose] of poses.entries())
-            pose.crop = writeLayer(output, `${part}/${index}`, pose.eye);
-    }
-    manifest.chair.crop = writeLayer(output, 'rest/chair');
+    for (const [part, {poses}] of Object.entries({travel, rest, gesture, desk}))
+        writePoses(output, part, poses);
+    const chair = layer('rest/chair');
+    manifest.chair.crop = chair.crop;
+    output.write_all(chair.body, null);
     for (const name of PLATES)
-        writeLayer(output, `desk/${name}`, null, true);
+        output.write_all(layer(`desk/${name}`, null, true).body, null);
     for (const [i, pose] of desk.poses.entries()) {
         if (pose.contact)
             output.write_all(png(`desk/${i}-contact`, 208, 80), null);
@@ -132,12 +222,8 @@ try {
                 throw new Error(`反应动作索引不符：${part}/${name}`);
             reactions.clips[name] = frames.map(i => start + i);
         }
-        for (const [i, pose] of poses.entries()) {
-            pose.crop = writeLayer(bodies, `${part}/${i}`);
-            if (pose.contact)
-                bodies.write_all(png(`${part}/${i}-contact`, 208, 80), null);
-            reactions.poses.push(pose);
-        }
+        writePoses(bodies, part, poses);
+        reactions.poses.push(...poses);
     }
 } finally {
     bodies.close(null);

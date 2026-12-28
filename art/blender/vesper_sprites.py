@@ -17,7 +17,27 @@ INPUTS = {
 }
 
 
-def render(part, out, reuse, reuse_sit, actor, *paths):
+def holds(part, clips, params):
+    # Only Point's arms move. The six bridge frames lead into the first
+    # absolute key (Sit 7); don't extend this through the skirt sweep.
+    if part == 'gesture':
+        return {i: (0, 'eyes') for i in range(1, len(params))}
+    if part == 'rest':
+        return {i: (clips['Sit'][6], 'eyes') for i in clips['Sit'][:6]}
+    if part == 'desk':
+        # The page and fingertip pinch stop together. Review's glance,
+        # wrist pause and chest lift are all flat only on the second span.
+        result = {}
+        for clip, start, stop in [('TurnPage', 84, 90), ('Review', 38, 50)]:
+            source = params.index((clip, start))
+            for i, (name, tick) in enumerate(params):
+                if name == clip and start < tick <= stop:
+                    result[i] = source, 'pose'
+        return result
+    return {}
+
+
+def render(part, out, reuse, reuse_sit, actor, mode, sample, *paths):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from build import PINS, require_background
     require_background()
@@ -36,7 +56,7 @@ def render(part, out, reuse, reuse_sit, actor, *paths):
     sit = Path(reuse_sit) if reuse_sit else None
     # A resumed partial export must use the same set of carried-over keys.
     records = [sit / 'progress.jsonl', sit / 'motion.json'] if sit else []
-    signature = atlas.signature_for(json.dumps([part, sources], sort_keys=True), *records)
+    signature = atlas.signature_for(json.dumps([part, sources, mode], sort_keys=True), *records)
     layers = None
     if part == 'rest':
         clips, params, draw, layers = desktop.rest(inputs, Path(out), sit)
@@ -47,8 +67,12 @@ def render(part, out, reuse, reuse_sit, actor, *paths):
         clips, params, draw = desktop.gesture(inputs, Path(out))
     else:
         clips, params, draw = desktop.travel(inputs, Path(out))
+    if sample:
+        atlas.sample_holds(Path(out), params, draw, holds(part, clips, params), mode == 'full')
+        return
     atlas.export(Path(out), signature, Path(reuse) if reuse else None,
-                 clips, params, draw, layers=layers, sources=sources)
+                 clips, params, draw, layers=layers, sources=sources,
+                 holds=holds(part, clips, params) if mode == 'holds' else None)
 
 
 def main():
@@ -62,8 +86,13 @@ def main():
     parser.add_argument('--out', type=Path, help='local/output 下的新目录')
     parser.add_argument('--reuse', type=Path, help='同配方中断后，从原目录核验并复制完整姿态')
     parser.add_argument('--reuse-sit', type=Path, help='仅 rest：从完整起坐目录核验复用椅子和第 7–79 帧')
+    parser.add_argument('--no-holds', action='store_true', help='保持段也逐张独立渲染，供 4D 对照')
+    parser.add_argument('--sample-holds', action='store_true', help='仅导出保持段及其来源，不能打包或续算')
     parser.add_argument('--blender', default='blender')
     args = parser.parse_args()
+    if args.sample_holds and (args.part not in ('gesture', 'rest', 'desk') or not args.profile
+                              or not args.out or args.reuse or args.reuse_sit):
+        parser.error('--sample-holds 需要 4D gesture、rest 或 desk 及独立 --out，不支持续算')
     inputs = {key: (args.inputs / (key+'.blend')).resolve() for key in INPUTS[args.part]}
     actor = 'vesper-4d' if args.profile else 'vesper-yueyue'
     if args.profile:
@@ -72,10 +101,11 @@ def main():
         inputs = {actor: args.profile.resolve(), **{k: inputs[k] for k in INPUTS[args.part][1:]}}
     check_inputs(inputs)
     cmd = background_command(args.blender, __file__)
+    mode = 'holds' if args.profile and not args.no_holds else 'full'
     if args.part == 'check-desk':
         if args.out or args.reuse or args.reuse_sit:
             parser.error('check-desk 只测量几何，不导出图层或复用历史输出')
-        subprocess.run([*cmd, args.part, '', '', '', actor, *inputs.values()], check=True)
+        subprocess.run([*cmd, args.part, '', '', '', actor, mode, '', *inputs.values()], check=True)
         return
     out = (args.out or root / 'vesper-motion' / args.part).resolve()
     if (out.exists() or not out.is_relative_to(root) or out.is_relative_to(args.inputs.resolve())
@@ -96,7 +126,8 @@ def main():
             path = reuse_sit / name
             if not path.is_file() or path.is_symlink():
                 parser.error(f'复用顺裙需要常规文件：{path}')
-    subprocess.run([*cmd, args.part, out, reuse or '', reuse_sit or '', actor, *inputs.values()], check=True)
+    subprocess.run([*cmd, args.part, out, reuse or '', reuse_sit or '', actor, mode,
+                    'sample' if args.sample_holds else '', *inputs.values()], check=True)
     print(f'本地桌宠动作：{out}')
 
 

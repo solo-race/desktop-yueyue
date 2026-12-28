@@ -121,14 +121,14 @@ def sprites(inputs, out):
     def layers():
         return {'desk': _plates(take, out)}
 
-    def draw(index, args):
+    def draw(index, args, hold=None):
         g = take.pose(*args)
         # The seated waist projects left of the feet, especially as the
         # shoulders turn across the book. Keep the full opaque inset there.
         pose = atlas.capture(take.stage, g, out, index, walking=False,
-                             waist_x=192 if take.item else 216)
+                             waist_x=192 if take.item else 216, hold=hold)
         pose['contact'] = bool(take.away == 0)
-        if pose['contact']:
+        if pose['contact'] and hold != 'pose':
             _contact(take, out / f'{index}-contact.png')
         return pose
 

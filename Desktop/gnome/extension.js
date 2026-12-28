@@ -28,15 +28,26 @@ function displaySprite(actor, image, previous) {
         actor.hide();
         return;
     }
-    const {pixels, width, height} = image;
-    if (pixels !== previous?.pixels) {
+    const {surface, width, height} = image;
+    const changed = (surface ?? image.pixels) !== (previous?.surface ?? previous?.pixels);
+    // 同一底图只替换眼区或指尖。不同底图即使尺寸相同也要写满整幅，
+    // 只复用显存，不复用上一帧的像素。首次显示或尺寸改变则创建新纹理。
+    const local = surface && surface.base === previous?.surface?.base;
+    if (changed && (local || (image.reuse && width === previous?.width && height === previous?.height))) {
+        const texture = actor.get_content();
+        const [x, y, w, h] = local ? surface.rect : [0, 0, width, height];
+        if (!texture.get_texture().set_region(0, 0, x, y, w, h, w, h,
+            Cogl.PixelFormat.RGBA_8888, w * 4, local ? surface.region : image.pixels))
+            throw new Error('月月纹理更新失败');
+        texture.invalidate();
+    } else if (changed) {
         let texture = actor.get_content();
         if (!texture) {
             texture = St.ImageContent.new_with_preferred_size(width, height);
             actor.set_content(texture);
         }
         const context = global.stage.context.get_backend().get_cogl_context();
-        if (!texture.set_bytes(context, pixels, Cogl.PixelFormat.RGBA_8888,
+        if (!texture.set_bytes(context, image.pixels, Cogl.PixelFormat.RGBA_8888,
             width, height, width * 4))
             throw new Error('月月图层纹理上传失败');
         actor.set_size(width, height);
@@ -51,12 +62,11 @@ function displaySprite(actor, image, previous) {
 
 const Pet = GObject.registerClass(
 class YueyuePet extends St.Widget {
-    _init(renderer, input) {
+    _init(input) {
         super._init({
             width: WIDTH, height: HEIGHT, visible: false,
             reactive: true, accessible_name: '月月', layout_manager: new Clutter.FixedLayout(),
         });
-        this._renderer = renderer;
         this._input = input;
         this._pressed = false;
         const drawing = paint => {
@@ -83,7 +93,7 @@ class YueyuePet extends St.Widget {
         this.add_child(this._desk);
         this.add_child(this._front);
         this.connect('destroy', () => {
-            this._renderer = this._image = null;
+            this.frame = this._image = null;
         });
 
         // 只接收本体的事件；按下后由 Clutter 保持该指针序列，不抢键盘或全局鼠标。
@@ -125,8 +135,7 @@ class YueyuePet extends St.Widget {
         this._input('Cancel', 0, 0);
     }
 
-    display(frame, area) {
-        const image = this._renderer.prepare(frame);
+    display(frame, image, area) {
         displaySprite(this._chair, image.chair, this._image?.chair);
         displaySprite(this._body, image, this._image);
         displaySprite(this._desk, image.desk?.layer, this._image?.desk?.layer);
@@ -154,9 +163,9 @@ class YueyuePet extends St.Widget {
 
 export default class YueyueExtension extends Extension {
     enable() {
-        const renderer = new Renderer(`${this.path}/sprites`);
+        this._renderer = new Renderer(`${this.path}/sprites`);
         try {
-            this._pet = new Pet(renderer, (kind, x, y) => {
+            this._pet = new Pet((kind, x, y) => {
                 if (this._timer)
                     this._pipe.input(kind, x, y);
             });
@@ -214,8 +223,8 @@ export default class YueyueExtension extends Extension {
         const ground = {x, y, width, height: height - BELOW_FEET};
         try {
             this._pipe ??= new FramePipe(`${this.path}/bin/Desktop.dll`,
-                frame => this._pet.display(frame, this._area), error => this._failed(error),
-                {detectWork: true});
+                (frame, image) => this._pet.display(frame, image, this._area), error => this._failed(error),
+                {detectWork: true, prepare: frame => this._renderer.prepareAsync(frame)});
         } catch (error) {
             this._failed(error);
             return;
@@ -241,6 +250,7 @@ export default class YueyueExtension extends Extension {
         this._pet.cancel();
         this._pet.hide();
         this._pipe.pause();
+        this._renderer.cancel();
     }
 
     disable() {
@@ -248,6 +258,7 @@ export default class YueyueExtension extends Extension {
         this._pipe?.close();
         this._pipe = null;
         this._pet?.destroy();
+        this._renderer = null;
         this._button?.destroy();
         this._pet = this._button = this._show = this._interactive = null;
     }

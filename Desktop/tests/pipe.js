@@ -74,6 +74,58 @@ try {
 check(pipe._process.get_successful() && !frames.length && !errors.length,
     '关闭时应完成在途 I/O、停止回调且子进程正常退出');
 
+// 冷读也占用唯一的在途名额。换工作区、停用时，迟到的贴图不能重新点亮旧画面。
+let finish, requests = 0;
+const loading = new FramePipe(ARGV[0], (frame, image) => frames.push([frame, image]),
+    error => errors.push(error), {prepare: frame => {
+        requests++;
+        return new Promise(resolve => { finish = () => resolve(frame.feet.x); });
+    }});
+async function waitForRead() {
+    const end = GLib.get_monotonic_time() + 5_000_000;
+    while (!finish) {
+        check(!errors.length && GLib.get_monotonic_time() < end, '等待贴图请求超时');
+        await delay(5);
+    }
+    const release = finish;
+    finish = null;
+    return release;
+}
+try {
+    loading.tick(area);
+    const first = await waitForRead();
+    for (let i = 0; i < 20; i++)
+        loading.tick(area);
+    loading.pause();
+    first();
+    await loading._flight;
+    check(requests === 1 && !frames.length, '暂停时不应投递迟到的贴图或重发模拟请求');
+    loading.tick({...area, x: -1280});
+    const next = await waitForRead();
+    next();
+    const [frame, image] = await receive();
+    check(image === frame.feet.x && image < 0 && requests === 2, '恢复后贴图和工作区不同步');
+    loading.tick(area);
+    const last = await waitForRead();
+    const stopped = loading.close();
+    last();
+    await stopped;
+} finally {
+    finish?.();
+    await loading.close();
+}
+check(loading._process.get_successful() && !frames.length && !errors.length,
+    '等待贴图时关闭不应再绘制');
+
+const missing = new Error('动作块读取失败');
+const broken = new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error),
+    {prepare: async () => { throw missing; }});
+broken.tick(area);
+await broken._flight;
+await broken.close();
+check(broken._process.get_successful() && !frames.length && errors.length === 1 && errors.pop() === missing,
+    '读图失败只通知一次，不能投递缺图帧');
+
 // 故意发送非法工作区，子进程会在 stderr 明确拒绝第一行。
 const invalid = new FramePipe(ARGV[0], frame => frames.push(frame), error => errors.push(error));
 invalid.tick({...area, width: 0});

@@ -1,7 +1,7 @@
 // 不写状态、不加载工程源码图。打包后沿真实管道重放，并在 1× / 2× 量实际像素。
 import Cairo from 'cairo';
 import Gdk from 'gi://Gdk?version=4.0';
-import {Renderer, WIDTH, HEIGHT, paintBody, paintPet, deskArea, intervals, replay} from './studio.js';
+import {Renderer, WIDTH, HEIGHT, paintBody, paintPet, deskArea, intervals, replay, rgbaBytes} from './studio.js';
 import {encounter} from './encounters.js';
 
 const [root] = ARGV;
@@ -129,7 +129,7 @@ function visible(track, a, b, label) {
 function atDesk({frame}) {
     const image = renderer.prepare(frame);
     const [x, y] = reactions.poses[image.index - poses.length].crop;
-    const rgba = image.pixels.get_data(), front = image.desk.patch.get_data();
+    const rgba = rgbaBytes(image.pixels), front = image.desk.patch.get_data();
     let red = 0, u = 0, v = 0, hand = 0, n = 0;
     for (let j = 205; j < 270; j++) {
         for (let i = 135; i < 265; i++) {
@@ -233,7 +233,7 @@ function release(track, at) {
         if (t >= 6) {
             check(id === reactions.clips.Release[t - 6] && !image.angle, `收手、眨眼错拍：${f.step}`);
             // 空瞳在闭合时撤去，不能在脸转过来之前闪回普通虹膜。
-            const [x, y] = p.crop, pixels = image.pixels.get_data();
+            const [x, y] = p.crop, pixels = rgbaBytes(image.pixels);
             let iris = 0;
             for (let j = 115; j < 154; j++) {
                 for (let i = 160; i < 266; i++) {

@@ -2,6 +2,7 @@ version: 1
 path_base: repository
 documents:
   guide: docs/art/build.md
+  reading_layers: docs/art/layers.md
   face_studies: docs/art/expressions.md
   head_profile: docs/art/profile.md
   reactions: docs/art/reactions.md
@@ -58,6 +59,7 @@ desktop_sprites:
     fold_and_drag: art/blender/vesper/grip_reactions.py
     walk: art/blender/vesper/walk_reactions.py
     read_and_work: art/blender/vesper/desk_reactions.py
+    reading_layer_proof: art/blender/vesper/read_layers.py
     shake: art/blender/vesper/refusal.py
     poses: {fold: 345, walk: 662, read: 1116, work: 320, drag: 508}
 materials:

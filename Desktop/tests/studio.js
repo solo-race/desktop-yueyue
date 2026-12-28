@@ -4,8 +4,10 @@ import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 
 // 回放使用本机打包目录中的绘制代码和模拟进程；遗漏扩展依赖时不能靠源码补齐。
-export const {Renderer, WIDTH, HEIGHT, paintTail, paintBehind, paintFront} =
-    await import(Gio.File.new_for_path(ARGV[0]).get_child('render.js').get_uri());
+const render = await import(Gio.File.new_for_path(ARGV[0]).get_child('render.js').get_uri());
+export const {Renderer, WIDTH, HEIGHT, paintTail, paintBehind, paintFront} = render;
+
+export const rgbaBytes = pixels => pixels instanceof Uint8Array ? pixels : pixels.get_data();
 
 export function replay(root, area, ticks, workHint) {
     const lines = ticks.map(([elapsedUs, kind, x, y]) => JSON.stringify({
@@ -84,12 +86,12 @@ export function paintBody(cr, {pixels, x, y, width, height, sx, sy, angle = 0, o
     cr.restore();
 }
 
-export function paintPet(cr, frame, image) {
+export function paintPet(cr, frame, image, effects = render) {
     if (image.chair)
         paintBody(cr, image.chair);
-    paintBehind(cr, frame, image);
+    effects.paintBehind(cr, frame, image);
     paintBody(cr, image);
     if (image.desk?.layer)
         paintBody(cr, image.desk.layer);
-    paintFront(cr, frame, image);
+    effects.paintFront(cr, frame, image);
 }

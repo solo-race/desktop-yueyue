@@ -92,10 +92,15 @@ def projection(scene):
     return screen
 
 
-def capture(stage, g, out, index, *, walking, waist_x=216):
+def capture(stage, g, out, index, *, walking, waist_x=216, hold=None):
     scene = stage.scene
     screen = projection(scene)
-    body = _draw(scene, out / f'{index}.png')
+    path = out / f'{index}.png'
+    if hold == 'pose':
+        expression(scene)
+        body = _alpha(path, (432, 576))
+    else:
+        body = _draw(scene, path)
     if np.any(body[[0, -1]]) or np.any(body[:, [0, -1]]):
         raise ValueError(f'身体超出画布：{index}')
     base = _world(stage.face)
@@ -113,7 +118,8 @@ def capture(stage, g, out, index, *, walking, waist_x=216):
     r.border_min_y, r.border_max_y = (576-y-80+.01)/576, (576-y+.01)/576
     patch = body[y:y+80, x:x+128]
     for face, values in EYES.items():
-        alpha = _draw(scene, out / f'{index}-{face}.png', *values, crop=True)
+        path = out / f'{index}-{face}.png'
+        alpha = _alpha(path, (128, 80)) if hold else _draw(scene, path, *values, crop=True)
         np.minimum(patch, alpha, out=patch)
     expression(scene)
     return dict(eye=[x, y], **anchors(screen, g, body, walking, waist_x))
@@ -174,7 +180,40 @@ def bake(stage, out, model_hash, lune, reuse):
     export(out, signature, reuse, clips, params, draw)
 
 
-def export(out, signature, reuse, clips, params, draw, *, layers=None, **metadata):
+def _hold(out, i, args, draw, source, kind, original, seal):
+    # Reuse only a sealed sample from this take. Still evaluate the rig,
+    # project the anchors and read back alpha for the new hit boxes.
+    if _seal(out, source, original) != seal:
+        raise ValueError(f'保持帧已变更：{source}')
+    if kind == 'eyes':
+        for key in EYES:
+            shutil.copyfile(out / f'{source}-{key}.png', out / f'{i}-{key}.png')
+    else:
+        for src, dst in zip(_names(source, original), _names(i, original), strict=True):
+            shutil.copyfile(out / src, out / dst)
+    print(f'图片 {i} · {kind} ← {source}', flush=True)
+    pose = draw(i, args, hold=kind)
+    same = pose['eye'] == original['eye'] if kind == 'eyes' else pose == original
+    if not same:
+        raise ValueError(f'保持帧投影不符：{i} ← {source}')
+    return pose
+
+
+def sample_holds(out, params, draw, holds, independent):
+    """Only the held samples and their sources. Not a resumable atlas."""
+    out.mkdir(parents=True)
+    poses, seals = {}, {}
+    for i in sorted(set(holds) | {source for source, _ in holds.values()}):
+        if independent or i not in holds:
+            poses[i] = draw(i, params[i])
+        else:
+            source, kind = holds[i]
+            poses[i] = _hold(out, i, params[i], draw, source, kind, poses[source], seals[source])
+        seals[i] = _seal(out, i, poses[i])
+    (out / 'samples.json').write_text(json.dumps(poses, separators=(',', ':')), encoding='utf-8')
+
+
+def export(out, signature, reuse, clips, params, draw, *, layers=None, holds=None, **metadata):
     poses, seals = [], []
     if reuse:
         progress = reuse / 'progress.jsonl'
@@ -198,12 +237,17 @@ def export(out, signature, reuse, clips, params, draw, *, layers=None, **metadat
             if i < len(poses):
                 for name in _names(i, poses[i]):
                     shutil.copyfile(reuse / name, out / name)
+            elif holds and i in holds:
+                source, kind = holds[i]
+                poses.append(_hold(out, i, args, draw, source, kind, poses[source], seals[source]))
             else:
                 print(f'姿态 {i+1}/{len(params)}：{args}', flush=True)
                 poses.append(draw(i, args))
             seal = _seal(out, i, poses[i])
             if i < len(seals) and seal != seals[i]:
                 raise ValueError(f'复用姿态已变更：{i}')
+            if i == len(seals):
+                seals.append(seal)
             print(json.dumps([poses[i], seal]), file=f, flush=True)
     manifest = dict(clips=clips, poses=poses, **metadata)
     (out / 'motion.json').write_text(json.dumps(manifest, separators=(',', ':')), encoding='utf-8')

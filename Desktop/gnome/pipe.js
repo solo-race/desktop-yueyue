@@ -2,7 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 export class FramePipe {
-    constructor(dllPath, onFrame, onError, {detectWork = false} = {}) {
+    constructor(dllPath, onFrame, onError, {detectWork = false, prepare} = {}) {
         const argv = ['/usr/bin/dotnet', dllPath];
         if (detectWork)
             argv.push('--detect-work');
@@ -12,6 +12,7 @@ export class FramePipe {
         this._stdout = this._process.get_stdout_pipe();
         this._onFrame = onFrame;
         this._onError = onError;
+        this._prepare = prepare;
         this._inputs = [];
         this._reset = true;
         this._closing = null;
@@ -56,11 +57,15 @@ export class FramePipe {
             event.offsetUs = Math.max(0, event.offsetUs - start);
 
         this._flight = this._exchange({elapsedUs: now - start, area, inputs})
-            .then(frame => {
-                this._flight = null;
+            .then(async frame => {
+                if (this._closing || this._reset)
+                    return;
+                // 素材读取也算在途，不能让后到的图覆盖新工作区或恢复后的第一帧。
+                const image = await this._prepare?.(frame);
                 if (!this._closing && !this._reset)
-                    this._onFrame(frame);
+                    this._onFrame(frame, image);
             })
+            .finally(() => this._flight = null)
             .catch(error => this._fail(error));
     }
 

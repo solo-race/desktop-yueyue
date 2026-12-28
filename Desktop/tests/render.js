@@ -3,7 +3,7 @@ import Cairo from 'cairo';
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {Renderer, WIDTH, HEIGHT, paintTail, paintBehind, paintBody, paintPet, replay} from './studio.js';
+import {Renderer, WIDTH, HEIGHT, paintTail, paintBehind, paintBody, paintPet, replay, rgbaBytes} from './studio.js';
 
 const [root, previews] = ARGV;
 const renderer = new Renderer(`${root}/sprites`);
@@ -35,7 +35,7 @@ for (const point of [...legs, ...seat, ...back, crown])
 const {Align, Summon, Sit} = renderer.atlas.clips;
 for (const id of Summon.slice(1, -1)) {
     const {tip, crop} = renderer.atlas.poses[id];
-    require(alphaNear(renderer.atlas.image(id, '').get_data(), crop, tip) > 224,
+    require(alphaNear(rgbaBytes(renderer.atlas.image(id, '')), crop, tip) > 224,
         `指尖锚点脱离身体：${id}`);
 }
 const tip = n => renderer.atlas.poses[Summon[n]].tip;
@@ -235,7 +235,7 @@ function eye(frame, x, blink) {
     const sample = {...frame, pose: {...frame.pose, eyes: {x}, blink}};
     const image = renderer.prepare(sample);
     const {eye: [ex, ey], crop: [left, top]} = renderer.atlas.poses[image.index];
-    const data = image.face ? image.pixels : image.pixels.get_data();
+    const data = rgbaBytes(image.pixels);
     let weight = 0;
     let sum = 0;
     for (let row = 0; row < 80; row++) {
@@ -270,7 +270,7 @@ function expressions(frame) {
 // 按原图坐标量深色裙面上的手掌，不把裁幅和桌面位移算进去。
 function palm(index, [left, right, top, bottom] = [170, 262, 295, 359], minimum = 200) {
     const {crop: [x, y, width]} = renderer.atlas.poses[index];
-    const data = renderer.atlas.image(index, '').get_data();
+    const data = rgbaBytes(renderer.atlas.image(index, ''));
     let n = 0;
     let sum = 0;
     for (let v = top; v < bottom; v++) {

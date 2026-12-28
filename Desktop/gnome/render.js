@@ -162,7 +162,7 @@ export class Renderer {
         this.atlas = new Atlas(directory);
     }
 
-    prepare(frame) {
+    _select(frame) {
         const {rest, unfold, travel, deskExit, gripExit, reaction} = frame.pose;
         const body = unfold.clip === 'None' ? rest : unfold;
         const exit = deskExit?.origin ? withdraw(deskExit) : null;
@@ -180,6 +180,23 @@ export class Renderer {
         // 读书与点头沿用当拍的指腹遮挡；只有撤手扶桌改用新手势的接触裁片。
         const patch = reacting && reacting.kind !== 'HandsOff' && gesture !== null
             ? this.atlas.poses[gesture].patch : pose.patch;
+        return {body, grip, reacting, id, correction, angle, index, pose, face, patch};
+    }
+
+    async prepareAsync(frame) {
+        const selected = this._select(frame);
+        if (this.atlas.blocks && !await this.atlas.blocks.load(selected.pose))
+            return null;
+        return this.prepare(frame, selected);
+    }
+
+    cancel() {
+        this.atlas.blocks?.cancel();
+    }
+
+    prepare(frame, selected = this._select(frame)) {
+        const {rest, gripExit} = frame.pose;
+        const {body, grip, reacting, id, correction, angle, index, pose, face, patch} = selected;
         const left = Math.round(frame.feet.x) - FOOT_X;
         const top = Math.round(frame.feet.y) - FOOT_Y;
         const fx = frame.feet.x - left;
@@ -237,10 +254,13 @@ export class Renderer {
         const rootShift = body.clip === 'None' && !angle ? 0 : x(tx, ty) - fx;
         const rootY = y(tx, ty) - tail.root.y;
         const tailY = Math.min(rootY, fy - 13 - tail.heart.y);
+        const bodyFrame = reacting ? null : this.atlas.frame(id, face);
+        const pixels = reacting ? this.atlas.reaction(id) : null;
         return {
             index, face, angle, left, top, boxes, chair, spell, desk,
             x: x(u, v), y: y(u, v), width, height, sx: PX, sy,
-            pixels: layer.image(id, face),
+            surface: this.atlas.blocks ? bodyFrame : null, reuse: !!this.atlas.blocks,
+            get pixels() { return bodyFrame ? bodyFrame.pixels : pixels; },
             tailX: x(tx, ty) - rootShift - tail.root.x, tailY, rootShift, rootDrop: rootY - tailY,
         };
     }

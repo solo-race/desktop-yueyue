@@ -99,9 +99,9 @@ def gesture(inputs, out):
     rest_camera(stage)
     screen = atlas.projection(stage.scene)
 
-    def draw(index, frame):
+    def draw(index, frame, hold=None):
         tip = screen(hand.pose(frame))
-        pose = atlas.capture(stage, hand.g, out, index, walking=False)
+        pose = atlas.capture(stage, hand.g, out, index, walking=False, hold=hold)
         return dict(pose, tip=tip.round(3).tolist())
 
     # 30 fps: hold the tap for two frames, ease back through the same
@@ -277,7 +277,7 @@ def rest(inputs, out, reuse_sit=None):
         pose(0)
         return {'chair': _chair(stage, inputs['vesper-chair'], out)}
 
-    def draw(index, frame):
+    def draw(index, frame, hold=None):
         if reuse_sit and index in keys:
             pose_data, seal = keys[index]
             for name in atlas._names(index):
@@ -292,7 +292,7 @@ def rest(inputs, out, reuse_sit=None):
             hand.pose(0, reach=frame)
         else:
             g = pose(frame-7)
-        return atlas.capture(stage, g, out, index, walking=False)
+        return atlas.capture(stage, g, out, index, walking=False, hold=hold)
 
     # Keep the indices (and seals) of the selected 73 keys. Use only the
     # six frames before Reach to move from the relaxed mark to the skirt.

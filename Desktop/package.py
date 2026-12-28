@@ -14,7 +14,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 DESKTOP = Path(__file__).resolve().parent
 OUTPUT = DESKTOP.parent / "local/output"
 BIN = DESKTOP / "bin/Release/net10.0"
-EXTENSION = ("metadata.json", "extension.js", "pipe.js", "render.js", "tail.js", "atlas.js", "spell.js", "desk.js")
+EXTENSION = ("metadata.json", "extension.js", "pipe.js", "render.js", "tail.js",
+             "atlas.js", "blocks.js", "spell.js", "desk.js")
 RUNTIME = ("Desktop.dll", "Desktop.deps.json", "Desktop.runtimeconfig.json", "Yueyue.dll")
 ACTOR = ("vesper-4d",)
 PROPS = ("vesper-chair", "vesper-desk", "vesper-book", "vesper-volume",
@@ -130,6 +131,7 @@ def main():
                         help="4D 全套导出：travel、rest、gesture、desk、fold、walk、read、work、drag")
     parser.add_argument("--out", type=Path, default=OUTPUT / "ubuntu-motion", help="local/output 下的新目录")
     parser.add_argument("--unpacked", action="store_true", help="直接生成扩展目录，不创建 ZIP")
+    parser.add_argument("--raw", action="store_true", help="回退到完整 RGBA 映射和整幅纹理上传")
     args = parser.parse_args()
     sprites, out = args.sprites.resolve(), args.out.resolve()
     if (not sprites.is_relative_to(OUTPUT) or not out.is_relative_to(OUTPUT)
@@ -145,13 +147,17 @@ def main():
             shutil.copyfile(regular(DESKTOP / "gnome" / name), root / name)
         for name in RUNTIME:
             shutil.copyfile(regular(BIN / name), root / "bin" / name)
-        subprocess.run(["gjs", "-m", DESKTOP / "pack.js", sprites, root / "sprites"], check=True)
+        pack = ["gjs", "-m", DESKTOP / "pack.js", sprites, root / "sprites"]
+        subprocess.run(pack + (["--raw"] if args.raw else []), check=True)
         subprocess.run(["gjs", "-m", DESKTOP / "tests/render.js", root], check=True)
         subprocess.run(["gjs", "-m", DESKTOP / "tests/desk.js", root], check=True)
         subprocess.run(["gjs", "-m", DESKTOP / "tests/reactions.js", root], check=True)
 
         files = [*EXTENSION, *(f"bin/{n}" for n in RUNTIME), "sprites/motion.json",
                  "sprites/pixels.rgba", "sprites/reactions.rgba"]
+        if not args.raw:
+            blocks = json.loads((root / "sprites/motion.json").read_bytes())["blocks"]
+            files.extend(f"sprites/{i}.block" for i in range(len(blocks)))
         out.mkdir(parents=True)
         if args.unpacked:
             for name in files:
