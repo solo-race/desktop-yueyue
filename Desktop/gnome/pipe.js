@@ -31,11 +31,15 @@ export class FramePipe {
             else
                 this.pause();
         }
-        this._inputs.push({kind, x, y, offsetUs: GLib.get_monotonic_time()});
+        const sample = {kind, x, y, offsetUs: GLib.get_monotonic_time()};
+        if (kind === 'Down' && this._pickStep !== undefined)
+            sample.pickStep = this._pickStep;
+        this._inputs.push(sample);
     }
 
     pause() {
         this._reset = true;
+        this._pickStep = undefined;
         this._inputs = [];
         this.input('Cancel', 0, 0);
         this.input('Leave', 0, 0);
@@ -65,8 +69,12 @@ export class FramePipe {
                     return;
                 // 素材读取也算在途，不能让后到的图覆盖新工作区或恢复后的第一帧。
                 const image = await this._prepare?.(frame);
-                if (!this._closing && !this._reset)
+                if (!this._closing && !this._reset) {
+                    // 松手和再抓可能都在下一次回帧之前。按画面接住，保留实际按下时间。
+                    this._pickStep = ['Held', 'Falling', 'Sliding'].includes(frame.activity)
+                        ? frame.step : undefined;
                     this._onFrame(frame, image);
+                }
             })
             .finally(() => this._flight = null)
             .catch(error => this._fail(error));

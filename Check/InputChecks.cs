@@ -16,6 +16,7 @@ static partial class Checks
             ResizeWhileHeld(size);
             SqueezeDuringFlight(size);
             foreach (var phase in new[] { Falling, Sliding, Landing }) CatchToss(size, phase);
+            CatchDisplayedSlide(size);
         }
         Console.WriteLine("通过：24/60/144 Hz 逐步一致；两种尺寸的命中、轻点、缓提、猛晃、取消与再抓");
     }
@@ -217,5 +218,28 @@ static partial class Checks
         t.Expect(t.State.Grounded && MathF.Abs(t.State.Feet.X - caught.X) < .001f &&
             t.State.Interactions == new Interactions(2, 2, 0, 1, ReleaseKind.Place),
             $"{phase} 再抓再放后误判轻点、沿用速度或重复处罚");
+    }
+
+    private static void CatchDisplayedSlide(float size)
+    {
+        var t = new Trial(size: size);
+        t.Send(Down, t.Hand);
+        t.Send(Up, t.Hand + Vector2.UnitX * size);
+        var shown = t.State.Feet;
+        var hand = t.Hand;
+        t.Expect(t.State.Activity == Sliding, "水平抛出后应在地面滑动");
+        t.Steps(7);
+        var next = t.State;
+        t.Expect(!t.Sim.HitTest(hand), "滑动距离应足以越过原抓点");
+        // 即使误点处后来移入了身体，按旧帧判断也不能抓到，更不能先挪回去再判定。
+        t.Sim.Advance(TimeSpan.Zero, [new(t.Sim.Elapsed, Down, t.Hand, shown)]);
+        t.Expect(t.State.Feet == next.Feet && t.State.Velocity == next.Velocity &&
+            t.State.Activity == Sliding, "空白处的按下影响了滑行");
+        t.Sim.Advance(TimeSpan.Zero, [new(t.Sim.Elapsed, Down, hand, shown)]);
+        t.Expect(t.State.Activity == Held && t.State.Feet == shown && t.State.Velocity == default,
+            "没有在画面上显示的脚位接住月月");
+        t.Send(Up, hand);
+        t.Expect(t.State.Interactions is { Grabs: 2, Roughs: 1, LastRelease: ReleaseKind.Place },
+            "显示帧到按下之间的滑行不能算进新手势");
     }
 }

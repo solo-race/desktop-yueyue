@@ -11,6 +11,7 @@ public sealed partial class Simulation
     private Vector2 focus, eyes, head;
     private Unfold unfold;
     private DeskExit? deskExit;
+    private PropExit? propExit;
     private GripExit? gripExit;
     private int dwell;
     private long lookUntil;
@@ -49,12 +50,14 @@ public sealed partial class Simulation
         CancelReaction();
     }
 
-    // 立刻收掉道具。身体从当前帧开始舒展，不让头和手瞬间跳到正面站姿。
+    // 先分离原地的家具，身体再从当前帧开始跟手舒展。飞行中的 Token 不会凭空变成椅子。
     private void UnfoldFrom(Activity action, int tick)
     {
         var rest = SampleRest(action, tick);
         unfold = new(rest.Clip, rest.Frame);
         var gesture = SampleDesk(action, tick);
+        if (rest.Cue is PropCue.Legs or PropCue.Seat or PropCue.Back or PropCue.Glow or PropCue.Ready or PropCue.Scatter)
+            propExit = new(feet, rest, gesture, 0);
         deskExit = gesture.Motion == DeskMotion.None ? null : new(action == Looking
             ? plan.Intent == Intent.Read ? Reading : Working : action, gesture.Motion, gesture.Tick, 0,
             reaction.Kind == ReactionKind.None || reaction.Tick < 0 ? null : reaction);
@@ -82,13 +85,34 @@ public sealed partial class Simulation
         return new(RestClip.Align, (AlignFrames * (AlignFrames - elapsed) + remaining / 2) / remaining);
     }
 
+    // 桌前比普通坐姿多一步收手。把转正中的停顿让给前半段，仍在半秒内接上挣扎。
+    private static Unfold RiseFromDesk(int elapsed)
+    {
+        if (elapsed < 22) return new(RestClip.Sit, 4 * (22 - elapsed));
+        if (elapsed < 30) return new(RestClip.Align, (AlignFrames * (30 - elapsed) + 4) / 8);
+        return default;
+    }
+
+    private DeskExit? CurrentDeskExit()
+    {
+        if (deskExit is not { Source: Reading or Working, Elapsed: > 0 } exit) return deskExit;
+        // 只在离地时让手脚悬垂。贴边、落地时渐退到原片，绝不改变实际抓点和抛速。
+        float side = Math.Min(feet.X - desk.Left, desk.Left + desk.Width - feet.X) / Size;
+        float height = (desk.Floor - feet.Y) / Size;
+        float room = Math.Clamp(Math.Min((side - .4f) / .1f, height / .18f), 0, 1);
+        return exit with { Lift = new(exit.Lift.X * room, room) };
+    }
+
     private void TickPose()
     {
+        if (propExit is { } props)
+            propExit = props.Elapsed + 1 < ScatterTicks ? props with { Elapsed = props.Elapsed + 1 } : null;
         bool follow = activity == Held && (deskExit != null || LeavingWithoutReach);
-        // 点触前原路收手，点触后顺势放下。最多 18 拍收手或伸腿、12 拍转正。
+        // 点触前原路收手，点触后顺势放下。桌前 22+8 拍；普通坐姿最多 18+12 拍。
         unfold = unfold.Clip switch
         {
             _ when deskExit is { Source: Stretching } stretch => LowerArms(stretch),
+            _ when deskExit is { Source: Reading or Working } seat => RiseFromDesk(seat.Elapsed + 1),
             RestClip.Summon when unfold.Frame is > 1 and < 19 => new(RestClip.Summon, unfold.Frame - 1),
             RestClip.Summon when unfold.Frame is >= 19 and < HandFrames - 1 => new(RestClip.Summon, unfold.Frame + 1),
             RestClip.Summon => new(RestClip.Align, AlignFrames),
@@ -100,7 +124,14 @@ public sealed partial class Simulation
             _ => default
         };
         if (deskExit is { } exit)
-            deskExit = unfold == default ? null : exit with { Elapsed = exit.Elapsed + 1 };
+        {
+            float lag = activity == Held && LeavingSeat ? drag.Sway.X : 0;
+            deskExit = unfold == default ? null : exit with
+            {
+                Elapsed = exit.Elapsed + 1,
+                Lift = new(float.Lerp(exit.Lift.X, lag, .35f), 0)
+            };
+        }
         if (follow) feet = Constrain(drag.UnclampedFeet);
         if (gripExit is { } grip)
         {
@@ -224,9 +255,9 @@ public sealed partial class Simulation
             SittingDown => new(RestClip.Sit, 1 + frame, tick, PropCue.Ready, 1),
             Looking when DeskLook => new(RestClip.Sit, SitFrames, tick, PropCue.Ready, 1),
             Seated or Furnishing or Reading or Working or Clearing => new(RestClip.Sit, SitFrames, tick, PropCue.Ready, 1),
-            // 普通短休保留原来的淡出；桌前活动等起身片放完，才在伸腰时消散空椅。
-            StandingUp when !DeskPlan && tick >= SitTicks - DismissTicks => new(RestClip.Sit, SitFrames - frame, tick,
-                PropCue.Dismiss, (float)(tick - (SitTicks - DismissTicks)) / DismissTicks),
+            // 短休在站直收手时散去空椅；桌前活动等起身片放完，才在伸腰时消散。
+            StandingUp when !DeskPlan && tick >= SitTicks - ScatterTicks => new(RestClip.Sit, SitFrames - frame, tick,
+                PropCue.Scatter, (float)(tick - (SitTicks - ScatterTicks)) / ScatterTicks),
             StandingUp => new(RestClip.Sit, SitFrames - frame, tick, PropCue.Ready, 1),
             Stretching when tick < ScatterTicks => new(RestClip.Align, AlignFrames, tick,
                 PropCue.Scatter, (float)tick / ScatterTicks),
@@ -253,8 +284,12 @@ public sealed partial class Simulation
         // 顺裙松手时原片也有一次眨眼；和自主眨眼取较深的一次，不覆盖坐稳后的困倦。
         if (rest.Clip == RestClip.Sit)
             blink = MathF.Max(blink, rest.Frame switch { 57 or 61 => .55f, >= 58 and <= 60 => 1, _ => 0 });
+        // 突然被拎起时，在撤腕与舒展间短促地眨眼。不要改掉按下或真正脱离的首帧。
+        var exit = CurrentDeskExit();
+        if (exit is { Lift.Y: > 0 } lift)
+            blink = MathF.Max(blink, lift.Lift.Y * Math.Clamp((5 - Math.Abs(lift.Elapsed - 7)) / 3f, 0, 1));
         Travel travel = action is Walking or Turning ? new(clip, direction, phase) : default;
         return new(Mood, Attentive, eyes, head, Mood == Drowsy ? .55f + .45f * blink : blink,
-            CurrentTail(), travel, Sit, rest, unfold, SampleDesk(action, tick), deskExit, CurrentReaction, gripExit);
+            CurrentTail(), travel, Sit, rest, unfold, SampleDesk(action, tick), exit, CurrentReaction, gripExit, propExit);
     }
 }

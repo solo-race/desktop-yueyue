@@ -9,10 +9,11 @@ import System from 'system';
 const data = pixels => pixels instanceof Uint8Array ? pixels : pixels.get_data();
 
 // 绘制参数和拾取带也须逐帧一致。模型锚点由 atlas.js 全量核对，像素另查实际上传。
-function motion({index, face, left, top, boxes, tailX, tailY, rootShift, rootDrop, spell, desk}) {
+function motion({index, face, angle, left, top, boxes, tailX, tailY, rootShift, rootDrop, spell, desk, remains}) {
     const effect = s => s && [s.cue, s.amount, s.x, s.y, s.scale, s.edge, s.motes];
-    return JSON.stringify([index, face, left, top, boxes, tailX, tailY, rootShift, rootDrop,
-        effect(spell), spell?.tip, spell?.contact, effect(desk), desk?.item, desk?.cover, desk?.crown]);
+    return JSON.stringify([index, face, angle, left, top, boxes, tailX, tailY, rootShift, rootDrop,
+        effect(spell), spell?.tip, spell?.contact, effect(desk), desk?.item, desk?.cover, desk?.crown,
+        remains && [remains.left, remains.top, effect(remains.spell), effect(remains.desk)]]);
 }
 
 // St 的图标接口按正方形读回。在同样的透明扩边上比较完整上传与原位替换，
@@ -85,7 +86,10 @@ export async function verify({sprite, displaySprite}, original, current, trace) 
     };
 
     const stream = new Gio.DataInputStream({base_stream: Gio.File.new_for_path(trace).read(null)});
-    const layers = image => [image.chair, image, image.desk?.layer];
+    const layers = image => {
+        const props = image.remains ?? image;
+        return [props.chair, image, props.desk?.layer];
+    };
     for (;;) {
         const [line] = stream.read_line_utf8(null);
         if (!line)

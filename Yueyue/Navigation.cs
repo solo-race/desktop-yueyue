@@ -22,9 +22,10 @@ public sealed partial class Simulation
             throw new ArgumentException("活动地图的工作区和身高须与模拟一致。", nameof(layout));
         map = layout;
         route = [];
+        if (activity == Held && drag.CanTap) Detach();
+        propExit = null;
         if (activity == Held)
         {
-            if (drag.CanTap) Detach();
             paused = (Idle, 0, Hz, default);
             plan = new(Intent.Idle, Reason.WorkspaceChanged);
             return;

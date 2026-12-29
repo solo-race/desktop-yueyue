@@ -1,7 +1,7 @@
 import {Atlas, CYCLE} from './atlas.js';
 import {drawTail} from './tail.js';
 import {props, drawSpell} from './spell.js';
-import {deskPose, withdraw, furniture, drawDesk} from './desk.js';
+import {deskPose, withdraw, furniture, drawDesk, groundLegs} from './desk.js';
 
 // 父节点固定在整数逻辑像素；纹理、尾根和拾取共享同一套亚像素坐标。
 export const WIDTH = 416;
@@ -157,9 +157,23 @@ function halfWidth(top, bottom) {
         y0 >= -.26 && y1 <= 0 ? .14 : 0) - 1;
 }
 
+// 拎走时桌椅留在原地，使用自己的画布原点。既不跟随手中的身体变换，也不参与拾取。
+function remains(atlas, exit) {
+    const {feet} = exit;
+    const left = Math.round(feet.x) - FOOT_X;
+    const top = Math.round(feet.y) - FOOT_Y;
+    const origin = {x: feet.x - left - 216 * PX, y: feet.y - top - GROUND * PX, scale: PX};
+    const {chair, spell} = props(atlas, exit, null, origin);
+    if (!chair)
+        return null;
+    return {left, top, chair, spell, desk: furniture(atlas, exit, null, origin)};
+}
+
 export class Renderer {
     constructor(directory) {
         this.atlas = new Atlas(directory);
+        this.atlas.chair = groundLegs(this.atlas.chair, GROUND);
+        this.atlas.desk = groundLegs(this.atlas.desk, GROUND);
     }
 
     _select(frame) {
@@ -195,8 +209,8 @@ export class Renderer {
     }
 
     prepare(frame, selected = this._select(frame)) {
-        const {rest, gripExit} = frame.pose;
-        const {body, grip, reacting, id, correction, angle, index, pose, face, patch} = selected;
+        const {propExit, gripExit, deskExit} = frame.pose;
+        const {body, grip, reacting, id, correction, index, pose, face, patch} = selected;
         const left = Math.round(frame.feet.x) - FOOT_X;
         const top = Math.round(frame.feet.y) - FOOT_Y;
         const fx = frame.feet.x - left;
@@ -210,16 +224,31 @@ export class Renderer {
         // 就能在同一个局部原点缩放、旋转，拾取带和尾根也沿用这次变换。
         const [cx, cy] = pose.shoulders;
         let ax = fx + correction + (cx - 216) * PX;
+        let ay = fy + (cy - GROUND) * sy;
+        let angle = selected.angle;
         if (grip?.weight) {
             const [from] = reactionSample(this.atlas.reactions, frame, gripExit.origin);
             ax += grip.weight * (this.atlas.reactions.poses[from].shoulders[0] - cx) * PX;
         }
-        const ay = fy + (cy - GROUND) * sy;
+        if (deskExit?.lift.y) {
+            // 原片靠脚蹬地起身，肩膀会先侧移再猛地抬高。离地后改由肩心领起，
+            // 让脚和裙摆相对抓点自然垂下；转正时卸掉横向惯性，再接挣扎首姿。
+            const {elapsed, lift} = deskExit;
+            const {poses, clips} = this.atlas;
+            const [a, b] = poses[clips.Sit.at(-1)].shoulders;
+            const [u, v] = poses[clips.Front[0]].shoulders;
+            const t = elapsed / 30;
+            const ease = t * t * (3 - 2 * t);
+            const follow = .8 * lift.y;
+            ax += follow * (a + (u - a) * ease - cx) * PX;
+            ay += follow * (b + (v - b) * ease - cy) * sy;
+            angle = -7 * Math.PI / 180 * lift.x * Math.min(1, (30 - elapsed) / 8);
+        }
         const c = Math.cos(angle), s = Math.sin(angle);
         const x = (u, v) => ax + c * (u - cx) * PX - s * (v - cy) * sy;
         const y = (u, v) => ay + s * (u - cx) * PX + c * (v - cy) * sy;
         const origin = {x: x(0, 0), y: y(0, 0), scale: PX};
-        const {chair, spell} = props(this.atlas, rest, pose.tip, origin, this._chair);
+        const {chair, spell} = props(this.atlas, frame.pose, pose.tip, origin, this._chair);
         const desk = furniture(this.atlas, frame.pose, patch, origin, this._desk);
         this._chair = chair;
         this._desk = desk;
@@ -258,6 +287,7 @@ export class Renderer {
         const pixels = reacting ? this.atlas.reaction(id) : null;
         return {
             index, face, angle, left, top, boxes, chair, spell, desk,
+            remains: propExit && remains(this.atlas, propExit),
             x: x(u, v), y: y(u, v), width, height, sx: PX, sy,
             surface: this.atlas.blocks ? bodyFrame : null, reuse: !!this.atlas.blocks,
             get pixels() { return bodyFrame ? bodyFrame.pixels : pixels; },
@@ -280,5 +310,7 @@ export function paintBehind(cr, frame, image) {
 }
 
 export function paintFront(cr, frame, image) {
-    drawDesk(cr, image.desk);
+    if (image.remains)
+        drawSpell(cr, image.remains.spell);
+    drawDesk(cr, (image.remains ?? image).desk);
 }

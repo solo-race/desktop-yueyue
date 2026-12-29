@@ -1,17 +1,47 @@
 import Cairo from 'cairo';
-import {Surface} from './atlas.js';
-import {token, thread, spark, light, mix, reveal, scatter, stardust, GOLD, SILVER} from './spell.js';
+import GLib from 'gi://GLib';
+import {PLATES, Surface} from './atlas.js';
+import {token, thread, spark, light, mix, reveal, scatter, scatterAmount, stardust, GOLD, SILVER} from './spell.js';
 
 const TAU = 2 * Math.PI;
-// 离座按原顺裙的一基帧号，79–90 同姿。指尖转得快的地方多留几拍。
-const RISE = [79, 55, 52, 41, 35, 27, 19, 15, 1];
+// 顺裙片的 79–90 帧同姿。略过停留，但保留腕部经过裙边、髋部抬升和伸膝的中间姿。
+const RISE = [79, 64, 59, 54, 50, 46, 42, 38, 34, 30, 26, 21, 16, 10, 5, 1];
+const RISE_TICKS = 22;
+
+// 俯视图的近侧椅脚略高于鞋底，桌脚更低。只在载入时调整座面或横档以下，
+// 以实际脚位而非透明裁幅对齐。编织银线和消散星屑也沿用投影后的脚位与像素。
+export function groundLegs(model, floor) {
+    const [left, top, width, height] = model.crop;
+    const lowest = points => Math.max(...points.map(([, y]) => y));
+    const rail = Math.ceil(lowest(model.rail ?? model.seat));
+    const scale = (floor - rail) / (lowest(model.legs) - rail);
+    const legs = model.legs.map(([x, y]) => [x, rail + (y - rail) * scale]);
+    const crop = [left, top, width, Math.max(height, floor - top + 1)];
+    const grounded = {...model, legs, crop};
+    const stride = width * 4;
+    for (const name of model.rail ? PLATES : ['pixels']) {
+        const raw = model[name].get_data();
+        const pixels = new Uint8Array(crop[3] * stride);
+        pixels.set(raw.subarray(0, (rail - top) * stride));
+        for (let y = rail; y < floor; y++) {
+            const source = rail + (y + .5 - rail) / scale - .5;
+            const src = (Math.floor(source) - top) * stride;
+            const dst = (y - top) * stride;
+            pixels.set(raw.subarray(src, src + stride), dst);
+            blend(pixels.subarray(dst, dst + stride), raw.subarray(src + stride, src + 2 * stride),
+                source - Math.floor(source));
+        }
+        grounded[name] = GLib.Bytes.new(pixels);
+    }
+    return grounded;
+}
 
 function reachFrame(motion, n) {
     return motion === 'Reach' ? n : motion === 'Release' ? 30 - n : 30;
 }
 
 // 被拎离桌面：第一拍沿用刚才的身体，不带桌具和按键遮挡。若已扶桌或抬头，
-// 在原来的 18 拍里就近走回这只手的起点，再收臂、起身。不靠上一张纹理续播。
+// 在收臂前就近走回这只手的起点。不靠上一张纹理续播。
 export function withdraw({origin, elapsed}) {
     const book = origin.kind === 'Bookmark';
     if (!book && origin.kind !== 'HandsOff')
@@ -63,13 +93,13 @@ export function deskPose(clips, {desk, deskExit}, lead = 0) {
     }
 
     // 脱离第 0 拍仍是上面的原姿。随后只用身体片，纸页、按键和召唤不重放。
-    // 过脊、抬头时先就近收回到循环接缝，再反向收手，18 拍接回原换脚片。
-    if (elapsed >= 18 - lead)
+    // 过脊、抬头时先就近收回到循环接缝，再反向收手，接回原换脚片。
+    if (elapsed >= RISE_TICKS - lead)
         return null;
     let close = 0;
     if (motion === 'TurnPage' && n) {
         // 跨过书脊的手不直接跳回书角，经夹页或松指姿再回到扶书姿。
-        const path = n < 30 ? [25, 21].filter(i => i < n) : [53, 56].filter(i => i > n);
+        const path = n < 30 ? [25, 21, 16].filter(i => i < n) : [48, 53, 56].filter(i => i > n);
         close = path.length + 1;
         if (elapsed < close)
             return clips.TurnPage[path[elapsed - 1]];
@@ -78,11 +108,12 @@ export function deskPose(clips, {desk, deskExit}, lead = 0) {
         if (elapsed < close)
             return clips.Review[Math.round(mix(n, n < 21 ? 0 : 42, elapsed / close))];
     }
-    const arms = Math.ceil(4 * hand / 30);
+    // 普通撤腕给足六拍；回望或摇头已用去一部分时间，仍给伸腿留出至少九拍。
+    const arms = Math.min(Math.ceil(hand / 5), RISE_TICKS - lead - close - 9);
     const lap = close + arms;
     if (arms && elapsed <= lap)
         return reach[Math.round(hand * (lap - elapsed) / arms)];
-    const u = (RISE.length - 1) * (elapsed - lap) / (18 - lead - lap);
+    const u = (RISE.length - 1) * (elapsed - lap) / (RISE_TICKS - lead - lap);
     const i = Math.floor(u);
     const sit = Math.round(mix(RISE[i], RISE[i + 1], u - i));
     return clips.Sit[sit - 1];
@@ -169,9 +200,10 @@ function closeBook({Desk, crop: [cx, cy, w]}, pixels, tick) {
     return pixels;
 }
 
-export function furniture(atlas, {desk}, patch, origin, previous) {
+export function furniture(atlas, {desk, elapsed}, patch, origin, previous) {
     const {item, cue, amount} = desk;
-    if (item === 'None')
+    const fade = scatterAmount(cue, amount, elapsed);
+    if (item === 'None' || fade >= 1 || (cue === 'Relay' && fade !== null))
         return null;
     const model = atlas.desk;
     const result = {...desk, ...origin, model, crown: atlas.chair.crown};
@@ -204,8 +236,14 @@ export function furniture(atlas, {desk}, patch, origin, previous) {
             : cover || cue === 'Scatter' ? model[item].get_data() : model[item];
         if (cover)
             pixels = closeBook(model, pixels, cover);
-        if (cue === 'Scatter')
-            result.motes = scatter(pixels, model.crop, amount);
+    }
+    if (fade !== null && !result.motes) {
+        // 保留已织出的桌腿、桌面或书衣，不补齐还未出现的部分，不再切出指缝。
+        if (!(pixels instanceof Uint8Array))
+            pixels = pixels.get_data();
+        result.cue = 'Scatter';
+        result.amount = fade;
+        result.motes = scatter(pixels, model.crop, fade);
     }
     result.cover = cover;
     result.edge = edge;

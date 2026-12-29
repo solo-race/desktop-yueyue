@@ -56,6 +56,9 @@ public sealed partial class Simulation
             if (input.At < Elapsed || input.At > end || !float.IsFinite(input.Position.X)
                 || !float.IsFinite(input.Position.Y))
                 throw new ArgumentException("输入须在当前时间段内按时间排序，坐标须有限。", nameof(inputs));
+            if (input.CatchFeet is { } anchor &&
+                (input.Kind != Pointer.Down || !float.IsFinite(anchor.X) || !float.IsFinite(anchor.Y)))
+                throw new ArgumentException("仅按下时可指定已显示的脚位，坐标须有限。", nameof(inputs));
             while (TimeOf(step + 1) < input.At) Tick(onStep);
             Elapsed = input.At;
             if (plan.Intent == Intent.Sleep && input.Kind == Pointer.Down && HitTest(input.Position)) Wake();
@@ -82,6 +85,7 @@ public sealed partial class Simulation
         else if (grounded) feet.Y = desk.Floor;
         feet = Constrain(feet);
         OnDeskChanged(feet.X != oldX, sidesChanged);
+        propExit = null; // 原工作区的消散位置已经失效。
         if (activity is Falling or Sliding)
         {
             StopAtEdges();
@@ -135,11 +139,11 @@ public sealed partial class Simulation
     private float ExitRoom(int end, int span) => deskExit is { } exit
         ? Math.Clamp((end - exit.Elapsed) / (float)span, 0, 1) : 0;
     // 直接起身时，长发在 Sit:63→23 收回，右袖在 Align:9→6 回到普通抓取范围。
-    private float HairRoom => LeavingSeat ? ExitRoom(15, 7) :
+    private float HairRoom => LeavingSeat ? ExitRoom(22, 6) :
         LeavingWithoutReach && unfold.Clip == RestClip.Sit ? Math.Clamp((unfold.Frame - 23) / 40f, 0, 1) : 0;
     private float ArmRoom => LeavingWithoutReach
         ? .03f * (unfold.Clip == RestClip.Sit ? 1 : Math.Clamp((unfold.Frame - 6) / 3f, 0, 1))
-        : LeavingSeat ? .03f * ExitRoom(25, 3) : .18f * ExitRoom(10, 5);
+        : LeavingSeat ? .03f * ExitRoom(27, 3) : .18f * ExitRoom(10, 5);
     private float MinX => desk.Left + MathF.Min(Margin + Size * .16f * HairRoom, desk.Width / 2);
     private float MaxX => MathF.Max(MinX, desk.Left + (desk.Width - Margin - Size * ArmRoom));
     // 4D 正面站高不含角尖。普通轻提、甩到最高处和张臂时都要留出头顶。
@@ -166,9 +170,11 @@ public sealed partial class Simulation
         return new(Math.Clamp(p.X, left, right), Math.Clamp(p.Y, MinY, desk.Floor));
     }
 
-    public bool HitTest(Vector2 position)
+    public bool HitTest(Vector2 position) => HitTest(position, feet);
+
+    private bool HitTest(Vector2 position, Vector2 anchor)
     {
-        Vector2 local = (position - feet) / Size;
+        Vector2 local = (position - anchor) / Size;
         return InOval(local, -.76f, .23f, .24f) || InOval(local, -.42f, .2f, .26f)
             || (MathF.Abs(local.X) < .14f && local.Y is >= -.26f and <= 0);
     }

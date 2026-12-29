@@ -11,7 +11,7 @@ public sealed partial class Simulation
     private const int StrideTicks = 72, RampTicks = 12, TurnTicks = 40;
     private const int RestFps = 24, AlignFrames = 12, SitFrames = 90;
     private const int AlignTicks = AlignFrames * Hz / RestFps, SitTicks = SitFrames * Hz / RestFps;
-    private const int SummonTicks = 108, HandFrames = 32, DismissTicks = 15;
+    private const int SummonTicks = 108, HandFrames = 32;
     private const float SeatLeft = .4f, SeatRight = .45f, DeskRight = .76f;
     private TravelClip clip;
     private int direction, remainingSteps;
@@ -140,9 +140,7 @@ public sealed partial class Simulation
         {
             case Aligning: Begin(Summoning, SummonTicks); break;
             case Summoning: Begin(SittingDown, SitTicks); break;
-            case SittingDown when plan.Intent == Intent.Sleep: Begin(Seated, sleepTicks); break;
-            case SittingDown when DeskPlan: Begin(Furnishing, FurnishTicks); break;
-            case SittingDown: Begin(Seated, random.Next(5 * Hz, 10 * Hz)); break;
+            case SittingDown: SettleInChair(); break;
             case Furnishing: Begin(plan.Intent == Intent.Read ? Reading : Working, FocusLength); break;
             case Reading or Working when routineRandom is not null: Begin(Looking, 2 * Hz); break;
             case Reading or Working: Begin(Clearing, ScatterTicks); break;
@@ -153,13 +151,31 @@ public sealed partial class Simulation
                 nextFocus = Intent.Idle;
                 Begin(Furnishing, FurnishTicks);
                 break;
-            case Seated or Clearing: Begin(StandingUp, SitTicks); break;
+            case Seated or Clearing:
+                // 短休也是日常决策点。先决定是否继续用这把椅子，再起身收椅。
+                if (activity == Seated && routineRandom is not null && (TrySleep() || TryRoutineFocus())) break;
+                Begin(StandingUp, SitTicks);
+                break;
             case StandingUp when DeskPlan: Begin(Stretching, StretchTicks); break;
             case StandingUp or Stretching: Begin(Departing, AlignTicks); break;
             case Departing when DeskPlan: StartMovementBreak(); break;
             case Departing: Stand(Reason.Rested); break;
             case Looking when plan.Reason == Reason.MovementBreak: EndMovementBreak(); break;
             default: Decide(); break;
+        }
+    }
+
+    private void SettleInChair()
+    {
+        if (plan.Intent == Intent.Sleep) Begin(Seated, sleepTicks);
+        else if (DeskPlan) Begin(Furnishing, FurnishTicks);
+        else
+        {
+            const int maxRest = 10 * Hz;
+            int rest = random.Next(5 * Hz, maxRest);
+            // 自由活动若能在这次短休内到点，就坐到那一拍再决定，不提前抽签。
+            if (routineRandom is not null && freeTicks < maxRest) rest = Math.Max(rest, freeTicks);
+            Begin(Seated, rest);
         }
     }
 
@@ -175,25 +191,32 @@ public sealed partial class Simulation
 
     private void Decide()
     {
-        if (routineRandom is not null && TrySleep()) return;
+        // 既然已经决定离椅，先走动或张望一次。不要在起身期间刚到点就原地复坐。
+        bool justRested = routineRandom is not null && plan.Reason == Reason.Rested;
+        if (!justRested && routineRandom is not null && TrySleep()) return;
         bool sulking = displeasure > .3f;
         float choice = random.NextSingle();
-        if (fatigue >= .8f || choice < (sulking ? .55f : .08f + fatigue * .36f))
+        if (!justRested)
         {
-            StartSeat(Intent.Rest, sulking ? Reason.Upset : fatigue > .5f ? Reason.Tired : Reason.Rest);
-            return;
+            if (fatigue >= .8f || choice < (sulking ? .55f : .08f + fatigue * .36f))
+            {
+                StartSeat(Intent.Rest, sulking ? Reason.Upset : fatigue > .5f ? Reason.Tired : Reason.Rest);
+                return;
+            }
+            if (routineRandom is null ? TryDeskActivity() : TryRoutineFocus()) return;
         }
-        if (routineRandom is null ? TryDeskActivity() : TryRoutineFocus()) return;
 
-        // 给两侧留些余量。连一个短步都迈不开时，不在边界间反复转身。
+        // 普通散步至少走三步；刚离椅时，窄处能走一两步也先活动一下。
         float left = (feet.X - MinX) / Size - .12f;
         float right = (MaxX - feet.X) / Size - .12f;
-        const float minWalk = 3 * StrideLength / 2;
-        if ((sulking || choice < .62f) && MathF.Max(left, right) >= minWalk)
+        float available = MathF.Max(left, right);
+        int minSteps = justRested && available < 3 * StrideLength / 2 ? 1 : 3;
+        float minWalk = minSteps * StrideLength / 2;
+        if ((justRested || sulking || choice < .62f) && available >= minWalk)
         {
             bool goLeft = right < minWalk || (left >= minWalk && random.Next(2) == 0);
             float room = MathF.Min(2.6f, goLeft ? left : right);
-            int steps = random.Next(3, (int)(room * 2 / StrideLength) + 1);
+            int steps = random.Next(minSteps, (int)(room * 2 / StrideLength) + 1);
             direction = goLeft ? -1 : 1;
             if (!CanStep(direction))
             {
@@ -204,7 +227,7 @@ public sealed partial class Simulation
             plan = new(Intent.Walk, sulking ? Reason.Upset : Reason.Wander, target);
             StartTravel(TurnOut, TurnTicks);
         }
-        else if (choice < .84f)
+        else if (justRested || choice < .84f)
         {
             plan = new(Intent.Look, Reason.Curious);
             Begin(Looking, random.Next(2 * Hz, 4 * Hz));
@@ -218,7 +241,8 @@ public sealed partial class Simulation
         bool withDesk = intent is Intent.Read or Intent.Work;
         int inward = Math.Sign(RestX(feet.X, intent) - feet.X);
         float? target = null;
-        if (inward != 0 && CanStep(inward))
+        // 已坐稳时不能带着椅子让位。桌具放不下则正常起身。
+        if (activity != Seated && inward != 0 && CanStep(inward))
         {
             for (int steps = 1; steps <= (withDesk ? 3 : 1); steps++)
             {
@@ -235,7 +259,8 @@ public sealed partial class Simulation
             idleTicks = 0;
         }
         plan = new(intent, reason, target);
-        if (target is not null)
+        if (activity == Seated) SettleInChair();
+        else if (target is not null)
         {
             direction = inward;
             StartTravel(TurnOut, TurnTicks);

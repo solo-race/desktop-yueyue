@@ -10,10 +10,8 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {FramePipe} from './pipe.js';
+import {connectPointer} from './pointer.js';
 import {Renderer, WIDTH, HEIGHT, paintBehind, paintFront} from './render.js';
-
-// 俯视时桌脚低于鞋底，模拟落脚线往上提，裁切仍用完整工作区。
-const BELOW_FEET = 12;
 
 function sprite() {
     const actor = new Clutter.Actor({visible: false, reactive: false,
@@ -23,7 +21,7 @@ function sprite() {
     return actor;
 }
 
-function displaySprite(actor, image, previous) {
+function displaySprite(actor, image, previous, dx = 0, dy = 0) {
     if (!image) {
         actor.hide();
         return;
@@ -55,7 +53,7 @@ function displaySprite(actor, image, previous) {
     actor.set_scale(image.sx, image.sy);
     if (image.angle !== previous?.angle)
         actor.set_rotation_angle(Clutter.RotateAxis.Z_AXIS, image.angle * 180 / Math.PI);
-    actor.set_translation(image.x, image.y, 0);
+    actor.set_translation(image.x + dx, image.y + dy, 0);
     actor.set_opacity(Math.round((image.opacity ?? 1) * 255));
     actor.show();
 }
@@ -67,8 +65,7 @@ class YueyuePet extends St.Widget {
             width: WIDTH, height: HEIGHT, visible: false,
             reactive: true, accessible_name: '月月', layout_manager: new Clutter.FixedLayout(),
         });
-        this._input = input;
-        this._pressed = false;
+        this.syncPointer = connectPointer(this, global.stage, global.backend.get_cursor_tracker(), input);
         const drawing = paint => {
             const layer = new St.DrawingArea({width: WIDTH, height: HEIGHT, reactive: false});
             layer.connect('repaint', actor => {
@@ -95,57 +92,29 @@ class YueyuePet extends St.Widget {
         this.connect('destroy', () => {
             this.frame = this._image = null;
         });
-
-        // 只接收本体的事件；按下后由 Clutter 保持该指针序列，不抢键盘或全局鼠标。
-        this.connect('button-press-event', (_, event) => {
-            if (event.get_button() !== Clutter.BUTTON_PRIMARY)
-                return Clutter.EVENT_PROPAGATE;
-            this._pressed = true;
-            input('Down', ...event.get_coords());
-            return Clutter.EVENT_STOP;
-        });
-        this.connect('button-release-event', (_, event) => {
-            if (event.get_button() !== Clutter.BUTTON_PRIMARY || !this._pressed)
-                return Clutter.EVENT_PROPAGATE;
-            this._pressed = false;
-            input('Up', ...event.get_coords());
-            return Clutter.EVENT_STOP;
-        });
-        for (const signal of ['enter-event', 'motion-event']) {
-            this.connect(signal, (_, event) => {
-                if (this._pressed && !(event.get_state() & Clutter.ModifierType.BUTTON1_MASK))
-                    this.cancel();
-                input('Move', ...event.get_coords());
-                return Clutter.EVENT_PROPAGATE;
-            });
-        }
-        this.connect('leave-event', () => {
-            if (!this._pressed)
-                input('Leave', 0, 0);
-            return Clutter.EVENT_PROPAGATE;
-        });
-        global.stage.connectObject('notify::is-grabbed', () => {
-            if (global.stage.is_grabbed && this._pressed)
-                this.cancel();
-        }, this);
-    }
-
-    cancel() {
-        this._pressed = false;
-        this._input('Cancel', 0, 0);
     }
 
     display(frame, image, area) {
-        displaySprite(this._chair, image.chair, this._image?.chair);
+        const props = image.remains ?? image;
+        const previous = this._image?.remains ?? this._image;
+        const dx = props.left - image.left;
+        const dy = props.top - image.top;
+        // 真正分离后整组道具都在身后。光点也用原坐标的画布，拖出一整幅仍可见。
+        if (!!image.remains !== !!this._image?.remains) {
+            this.set_child_above_sibling(this._desk, image.remains ? this._chair : this._body);
+            this.set_child_above_sibling(this._front, this._desk);
+        }
+        displaySprite(this._chair, props.chair, previous?.chair, dx, dy);
         displaySprite(this._body, image, this._image);
-        displaySprite(this._desk, image.desk?.layer, this._image?.desk?.layer);
+        displaySprite(this._desk, props.desk?.layer, previous?.desk?.layer, dx, dy);
         this._image = image;
         this.frame = frame;
         this.set_position(image.left, image.top);
         this.set_clip(area.x - image.left, area.y - image.top, area.width, area.height);
         this.show();
         this._behind.queue_repaint();
-        this._front.visible = !!image.desk && image.desk.cue !== 'Ready';
+        this._front.set_translation(dx, dy, 0);
+        this._front.visible = !!image.remains || (!!image.desk && image.desk.cue !== 'Ready');
         if (this._front.visible)
             this._front.queue_repaint();
     }
@@ -180,8 +149,6 @@ export default class YueyueExtension extends Extension {
             this._button.menu.addMenuItem(this._interactive);
             Main.panel.addToStatusArea(this.uuid, this._button);
             this._interactive.connect('toggled', (_, active) => {
-                if (!active)
-                    this._pet.cancel();
                 this._pet.reactive = active;
             });
 
@@ -208,7 +175,7 @@ export default class YueyueExtension extends Extension {
         }
         const {x, y, width, height} = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
         // 左侧留出发梢，右侧留出点触弧线，并容得下贴边时向内迈的一步。
-        if (width < 264 || height < 264 + BELOW_FEET) {
+        if (width < 264 || height < 264) {
             this._pause();
             return;
         }
@@ -220,7 +187,6 @@ export default class YueyueExtension extends Extension {
             this._pause();
         }
         this._area = {x, y, width, height};
-        const ground = {x, y, width, height: height - BELOW_FEET};
         try {
             this._pipe ??= new FramePipe(`${this.path}/bin/Desktop.dll`,
                 (frame, image) => this._pet.display(frame, image, this._area), error => this._failed(error),
@@ -230,10 +196,11 @@ export default class YueyueExtension extends Extension {
             return;
         }
         this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 33, () => {
-            this._pipe.tick(ground);
+            this._pet.syncPointer();
+            this._pipe.tick(this._area);
             return GLib.SOURCE_CONTINUE;
         });
-        this._pipe.tick(ground);
+        this._pipe.tick(this._area);
     }
 
     _failed(error) {
@@ -247,7 +214,6 @@ export default class YueyueExtension extends Extension {
             return;
         GLib.Source.remove(this._timer);
         this._timer = 0;
-        this._pet.cancel();
         this._pet.hide();
         this._pipe.pause();
         this._renderer.cancel();

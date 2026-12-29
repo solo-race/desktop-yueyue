@@ -8,10 +8,90 @@ static partial class Checks
 {
     public static void Routines()
     {
+        RoutineSeating();
+        SwitchAtDesk();
         RoutineClock();
         RoutineGestures();
         RoutineChoices();
-        Console.WriteLine("通过：日常活动回放、暂停与重启、互动归因、多种子实际活动分布");
+        Console.WriteLine("通过：短休原椅织桌、坐姿换桌具、日常活动回放、暂停与重启、互动归因、多种子实际活动分布");
+    }
+
+    private static void RoutineSeating()
+    {
+        // 用存档里的腿脚疲劳稳定触发一次短休。种子 2 选择阅读，27 选择办公，6 选择自由活动。
+        static Trial Rest(int seed, int freeTicks = 0)
+        {
+            var t = new Trial(seed, localTime: new(11, 0));
+            t.Sim.Restore(new RoutineSnapshot { Fatigue = .9f, FreeTicks = freeTicks }, TimeSpan.Zero);
+            t.Until(f => f.Activity == Seated, 10 * Hz, "疲劳时应先坐稳歇脚");
+            return t;
+        }
+
+        // 第二种情形坐稳时还有 597 拍自由活动，原本在起身途中才到点。
+        foreach (var (seed, free, focus) in new[] { (2, 0, Intent.Read), (27, 18 * Hz, Intent.Work) })
+        {
+            var t = Rest(seed, free);
+            var seat = t.State;
+            t.Until(f => f.Activity != Seated, 10 * Hz, "短休未结束");
+            var start = t.State;
+            t.Expect(start.Step - seat.Step >= 5 * Hz && start.Step >= free && start.Activity == Furnishing
+                && start.Plan == new Plan(focus, Reason.FreeTime) && start.Feet == seat.Feet && start.Pose.Sit == 1
+                && start.Pose.Rest is { Cue: PropCue.Ready, Frame: 90 } && start.Pose.Desk is { Cue: DeskCue.Relay, Amount: 0 },
+                "歇好后应在原椅织桌，不能提前开始或先起身重新召椅");
+            t.Send(Down, t.Hand);
+            t.Steps(Hz);
+            t.Send(Cancel);
+            t.Expect(t.State.Activity == Furnishing && t.State.Pose.Desk == start.Pose.Desk
+                && t.State.Pose.Rest == start.Pose.Rest, "按住再取消不应丢失原椅和织桌进度");
+            t.Steps(72);
+            t.Expect(t.State.Activity == (focus == Intent.Read ? Reading : Working)
+                && t.Sim.Snapshot is { SegmentTicks: 0, DeskTicks: 0 } saved && saved.Focus == focus && saved.IsValid(),
+                "短休与织桌不能计入专注或破坏接续存档");
+        }
+
+        var edge = Rest(2);
+        edge.Sim.SetWorkspace(new(0, 0, 470, 500)); // 脚下距右缘 0.50 身高，放得下椅子、放不下桌子。
+        var feet = edge.State.Feet;
+        edge.Until(f => f.Activity != Seated, 10 * Hz, "贴边短休未结束");
+        edge.Expect(edge.State.Activity == StandingUp && edge.State.Feet == feet && edge.State.Pose.Desk == default,
+            "不能坐着挪脚或在边界外织桌");
+
+        var watching = Rest(2, 18 * Hz);
+        watching.Steps(watching.Sim.Snapshot.FreeTicks - Hz);
+        watching.Send(Move, watching.Hand);
+        watching.Steps(Hz);
+        watching.Expect(watching.State.Pose.Attentive && watching.State.Activity == StandingUp
+            && watching.State.Pose.Desk == default, "决定是否织桌时仍须顾及刚刚停留的指针");
+
+        // 到点太远不能一直坐等。即使窄到只能走一两步，也别收椅以后马上再坐。
+        var narrow = Rest(2, 20 * Hz);
+        narrow.Sim.SetWorkspace(new(325, 0, 190, 500));
+        var still = Rest(2, 20 * Hz);
+        still.Sim.SetWorkspace(new(385, 0, 70, 500));
+        foreach (var (t, next) in new[] { (Rest(6), Intent.Walk), (narrow, Intent.Walk), (still, Intent.Look) })
+        {
+            t.Until(f => f.Activity != Seated, 10 * Hz, "普通短休未结束");
+            t.Expect(t.State.Activity == StandingUp, "选择自由活动或尚未到点时应正常起身");
+            t.Until(f => f.Activity == Idle, 5 * Hz, "起身后没有正常收椅");
+            t.Until(f => f.Activity != Idle, 10 * Hz, "歇脚后未继续活动");
+            t.Expect(t.State.Plan.Intent == next, "离椅后应先走动，连一步也走不了才张望");
+        }
+    }
+
+    private static void SwitchAtDesk()
+    {
+        foreach (var (old, next) in new[] { (Intent.Read, Intent.Work), (Intent.Work, Intent.Read) })
+        {
+            var t = new Trial(2, localTime: new(11, 0));
+            t.Sim.Restore(new RoutineSnapshot { Focus = old, Looking = true, SegmentTicks = 2 * Hz - 1,
+                RoutineTicks = 29 * 60 * Hz, DeskTicks = 29 * 60 * Hz }, TimeSpan.Zero);
+            var seat = t.State.Feet;
+            t.Steps(30, f => t.Expect(f.Activity == Clearing && f.Plan.Intent == old && f.Pose.Sit == 1
+                && f.Pose.Desk.Cue == DeskCue.Scatter && f.Feet == seat, "换桌具前应坐着收掉原桌具"));
+            t.Steps(1);
+            t.Expect(t.State.Activity == Furnishing && t.State.Plan.Intent == next && t.State.Feet == seat
+                && t.State.Pose is { Sit: 1, Rest.Cue: PropCue.Ready, Desk.Cue: DeskCue.Relay }, "换桌具不应重新坐下");
+        }
     }
 
     private static void RoutineClock()

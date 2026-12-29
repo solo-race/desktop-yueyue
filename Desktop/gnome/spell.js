@@ -171,6 +171,13 @@ function reveal({pixels, crop: [left, top, w, h]}, edge) {
     return bytes;
 }
 
+// 拎走后从原来那一拍继续，已经开始消散的那件家具不能再从头出现。
+export function scatterAmount(cue, amount, elapsed) {
+    if (cue === 'Scatter')
+        return elapsed ? (Math.round(amount * 30) + elapsed) / 30 : amount;
+    return elapsed === undefined ? null : elapsed / 30;
+}
+
 // 从整张实物上同时化开，不倒放编织。每片的时刻和飞向由原图位置决定；
 // 只改当前帧的副本，跳拍、按住或在另一块屏幕重画都不积累粒子。
 export function scatter(pixels, [left, top, w, h], t) {
@@ -295,33 +302,37 @@ function weave(cr, {chair, cue, amount: t, edge}) {
     }
 }
 
-export function props(atlas, {cue, amount}, tip, origin, previous) {
+export function props(atlas, {rest: {cue, amount}, elapsed}, tip, origin, previous) {
     let spell = null;
     let chair = null;
     const layer = atlas.chair;
     const growing = cue === 'Legs' || cue === 'Seat' || cue === 'Back';
     const edge = growing ? front(layer, cue, amount) : null;
-    if (growing || cue === 'Ready' || cue === 'Glow' || cue === 'Dismiss' || cue === 'Scatter') {
+    const fade = scatterAmount(cue, amount, elapsed);
+    if (fade >= 1)
+        return {chair, spell};
+    if (growing || cue === 'Ready' || cue === 'Glow' || cue === 'Scatter') {
         const [cx, cy, width, height] = layer.crop;
         const {x, y, scale} = origin;
         // 按住期间不再复制或上传同一张编织中的纹理，定位仍跟随当前工作区。
         let pixels = !growing ? layer.pixels
             : previous?.edge === edge ? previous.pixels : reveal(layer, edge);
         let motes;
-        if (cue === 'Scatter') {
-            if (previous?.motes && previous.amount === amount) {
+        if (fade !== null) {
+            if (previous?.motes && previous.amount === fade) {
                 ({pixels, motes} = previous);
             } else {
-                pixels = layer.pixels.get_data();
-                motes = scatter(pixels, layer.crop, amount);
+                if (!growing)
+                    pixels = layer.pixels.get_data();
+                motes = scatter(pixels, layer.crop, fade);
             }
-            spell = {cue, motes, ...origin};
+            spell = {cue: 'Scatter', motes, ...origin};
         }
         chair = {x: x + cx * scale, y: y + cy * scale, width, height, sx: scale, sy: scale,
             reuse: !!atlas.blocks && pixels instanceof Uint8Array,
-            edge, pixels, amount, motes, opacity: cue === 'Dismiss' ? 1 - amount : 1};
+            edge, pixels, amount: fade ?? amount, motes, opacity: 1};
     }
-    if (growing || ['Gather', 'Hover', 'Tap', 'Fly', 'Glow'].includes(cue)) {
+    if (!spell && (growing || ['Gather', 'Hover', 'Tap', 'Fly', 'Glow'].includes(cue))) {
         const contact = atlas.poses[atlas.clips.Summon[19]].tip;
         spell = {cue, amount, tip, contact, chair: layer, edge, ...origin};
     }

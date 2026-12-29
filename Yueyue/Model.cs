@@ -16,8 +16,8 @@ public readonly record struct Workspace(float Left, float Top, float Width, floa
 
 public enum Pointer { Move, Down, Up, Cancel, Leave }
 
-// At 从会话开始计时；相同时刻按传入次序处理。
-public readonly record struct Input(TimeSpan At, Pointer Kind, Vector2 Position = default);
+// At 从会话开始计时；相同时刻按传入次序处理。接住飞行中的月月时可附带已显示帧的脚位。
+public readonly record struct Input(TimeSpan At, Pointer Kind, Vector2 Position = default, Vector2? CatchFeet = null);
 
 public enum Activity
 {
@@ -55,7 +55,7 @@ public readonly record struct Travel(TravelClip Clip, int Direction, float Phase
 // Stretch 只用于 Unfold，落臂时取伸腰片 0..90）。
 // Tick 为身体动作已走的拍数；Cue/Amount 为当前道具事件及其进度，不必逐帧接收。
 public enum RestClip { None, Align, Summon, Sit, Stretch }
-public enum PropCue { None, Raise, Gather, Hover, Tap, Fly, Legs, Seat, Back, Glow, Ready, Dismiss, Scatter }
+public enum PropCue { None, Raise, Gather, Hover, Tap, Fly, Legs, Seat, Back, Glow, Ready, Scatter }
 public readonly record struct Rest(RestClip Clip, int Frame, int Tick, PropCue Cue, float Amount);
 // 离椅后的短暂伸展只采样身体，不携带道具或动画事件。
 public readonly record struct Unfold(RestClip Clip, int Frame);
@@ -66,9 +66,11 @@ public enum DeskItem { None, Book, Computer }
 public enum DeskCue { None, Relay, Legs, Top, Item, Glow, Ready, Scatter }
 public enum DeskMotion { None, Reach, Scan, TurnPage, Type, Review, Release, Extend, Hold, Relax, CloseBook }
 public readonly record struct Desk(DeskItem Item, DeskCue Cue, float Amount, DeskMotion Motion, int Tick);
-// 脱离时只保留身体的起点，不带道具事件。Tick 与当时的表情、手势固定，只有 Elapsed 随 Unfold 推进。
+// 真正拖离时就地消散。原位置和已织成的部分固定，经过的拍数独立于身体及再次抓放。
+public readonly record struct PropExit(Vector2 Feet, Rest Rest, Desk Desk, int Elapsed);
+// 脱离后保留身体的起点。Lift.X 是腕下的横向惯性，Y 是脚下和两侧余量允许的悬垂程度。
 public readonly record struct DeskExit(Activity Source, DeskMotion Motion, int Tick, int Elapsed,
-    Reaction? Origin = null);
+    Reaction? Origin = null, Vector2 Lift = default);
 // 拎走或松手时只供身体收势用，Elapsed 不随落地、再抓清零。
 // 回望中拎走还需保留原来的脚步和停点类型，不能再按移动后的坐标判断。
 public readonly record struct GripExit(Reaction Origin, int Elapsed, Travel? Walk = null, bool Arrived = false);
@@ -84,7 +86,7 @@ public readonly record struct Tail(
 // 眼神和头部朝向是屏幕空间偏移（各轴 -1..1）。Blink 是闭合量，Sit 是屈身量（0..1）。
 public readonly record struct Pose(Expression Expression, bool Attentive, Vector2 Eyes,
     Vector2 Head, float Blink, Tail Tail, Travel Travel, float Sit, Rest Rest, Unfold Unfold,
-    Desk Desk, DeskExit? DeskExit, Reaction Reaction, GripExit? GripExit);
+    Desk Desk, DeskExit? DeskExit, Reaction Reaction, GripExit? GripExit, PropExit? PropExit);
 
 // Progress 在 Stride 时为步态周期，限时动作时为完成度。Plan 是自主意图，手中及落地前暂停执行。
 public readonly record struct Frame(long Step, Vector2 Feet, Vector2 Velocity, int Facing,

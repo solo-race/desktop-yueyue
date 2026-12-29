@@ -378,7 +378,7 @@ const actions = ['Aligning', 'Summoning', 'SittingDown', 'Seated', 'StandingUp',
 const interrupted = ['Turning', 'Walking', ...actions].map(activity =>
     journey.find(frame => frame.activity === activity && frame.progress > .35 &&
         (activity !== 'Walking' || frame.pose.travel.clip === 'Stride')));
-for (const cue of ['Gather', 'Hover', 'Fly', 'Legs', 'Seat', 'Back', 'Glow', 'Dismiss'])
+for (const cue of ['Gather', 'Hover', 'Fly', 'Legs', 'Seat', 'Back', 'Glow', 'Scatter'])
     interrupted.push(journey.find(f => f.pose.rest.cue === cue && f.pose.rest.amount >= .5));
 interrupted.push(journey.find(f => f.activity === 'SittingDown' && f.pose.rest.frame === 4));
 for (const f of interrupted) {
@@ -393,7 +393,7 @@ for (const f of interrupted) {
     const {index, chair, spell} = renderer.prepare(f);
     require(samples.slice(0, 4).every(s => {
         const image = renderer.prepare(s);
-        return image.index === index && image.chair?.opacity === chair?.opacity &&
+        return !image.remains && image.index === index && image.chair?.opacity === chair?.opacity &&
             image.chair?.pixels === chair?.pixels && image.spell?.cue === spell?.cue &&
             image.spell?.amount === spell?.amount && s.pose.rest.tick === f.pose.rest.tick;
     }) &&
@@ -401,6 +401,21 @@ for (const f of interrupted) {
         samples[2].interactions.lastRelease === 'Tap', `轻点使身体跳变：${activity}`);
     require(samples.slice(4).every(s => {
         const image = renderer.prepare(s);
+        const elapsed = s.step - samples[4].step;
+        const first = spell?.cue === 'Scatter' ? Math.round(chair.amount * 30) : 0;
+        if (chair && first + elapsed < 30) {
+            const old = image.remains;
+            require(old?.spell.cue === 'Scatter' && !old.desk &&
+                Math.abs(old.chair.amount - (first + elapsed) / 30) < .00001 &&
+                Math.abs(old.left + old.chair.x - (x + (crop[0] - 216) * image.sx)) < .001 &&
+                Math.abs(old.top + old.chair.y - (y + (crop[1] - 562) * image.sx)) < .001,
+            `拖离时椅子跟手或星屑重播：${activity}`);
+            if (!elapsed)
+                require(rgbaBytes(chair.pixels).every((v, i) => v === old.chair.pixels[i]),
+                    `未织完或已消散的椅子重新出现：${activity}`);
+        } else {
+            require(!image.remains, `未召椅或消散后仍有残影：${activity}`);
+        }
         return !image.chair && !image.spell && s.pose.rest.clip === 'None';
     }) && samples[5].interactions.lastRelease === 'Cancel' &&
         renderer.prepare(samples[4]).index === (actions.includes(activity) ? index : 0) &&
@@ -496,10 +511,10 @@ for (const frame of journey) {
                 require(image.chair.pixels === pixels && image.chair.opacity === 1, '余光时椅子未完整显现');
         } else {
             const n = activity === 'Seated' ? 90 : activity === 'SittingDown' ? 1 + offset : 90 - offset;
-            const fade = activity === 'StandingUp' && tick >= 210 ? (tick - 210) / 15 : 0;
+            const scattering = activity === 'StandingUp' && tick >= 195;
             require(rest.clip === 'Sit' && rest.frame === n && image.index === Sit[n - 1] &&
-                !image.spell && image.chair?.pixels === pixels &&
-                Math.abs(image.chair.opacity - (1 - fade)) < .00001, `起坐相位不符：${frame.step}`);
+                (scattering ? image.spell?.cue === 'Scatter' && Math.abs(image.chair.amount - (tick - 195) / 30) < .00001
+                    : !image.spell && image.chair?.pixels === pixels), `起坐相位不符：${frame.step}`);
             if (activity !== 'Seated')
                 (activity === 'SittingDown' ? down : up).add(n);
         }
@@ -518,7 +533,7 @@ for (const frame of journey) {
     const summon = activity === 'Summoning';
     // 顺裙的起点与施法首尾共用人物图，也要检查椅子完整、余光已消的那一拍。
     const joining = activity === 'SittingDown' && rest.tick === 0;
-    if (seen.has(image.index) && !seated && !summon && !joining)
+    if (seen.has(image.index) && !seated && !summon && !joining && !(rest.cue === 'Scatter' && rest.tick === 210))
         continue;
     seen.add(image.index);
     const phase = clip === 'Stride' ? stridePhase(direction, image.index) : progress;

@@ -24,8 +24,12 @@ public sealed partial class Simulation
 
     private void HandleDrag(Input input)
     {
-        if (input.Kind == Pointer.Down && activity != Held && HitTest(input.Position))
+        if (input.Kind == Pointer.Down && activity != Held)
         {
+            // 两帧之间可能已飞出原命中区。只接住画面里的身体，不把这段飞行算作手速。
+            var anchor = Interrupted && map is null && input.CatchFeet is { } shown ? Constrain(shown) : feet;
+            if (!HitTest(input.Position, anchor)) return;
+            feet = anchor;
             drag = new Drag
             {
                 Origin = feet, Start = input.At, SampleTime = input.At, Sample = feet, UnclampedFeet = feet,

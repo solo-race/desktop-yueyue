@@ -116,6 +116,7 @@ public sealed partial class Simulation
         Recover(gap.TotalSeconds);
         // 恢复时指针可能已离开；短时表情不过夜。
         stillPoint = null;
+        propExit = null;
         dwell = 0;
         lookUntil = 0;
         if (gap >= TimeSpan.FromSeconds(12))

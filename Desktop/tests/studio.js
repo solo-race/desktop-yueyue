@@ -87,11 +87,22 @@ export function paintBody(cr, {pixels, x, y, width, height, sx, sy, angle = 0, o
 }
 
 export function paintPet(cr, frame, image, effects = render) {
+    if (image.remains) {
+        const {chair, desk, left, top} = image.remains;
+        cr.save();
+        cr.translate(left - image.left, top - image.top);
+        paintBody(cr, chair);
+        if (desk)
+            paintBody(cr, desk.layer);
+        effects.paintFront(cr, frame, image);
+        cr.restore();
+    }
     if (image.chair)
         paintBody(cr, image.chair);
     effects.paintBehind(cr, frame, image);
     paintBody(cr, image);
     if (image.desk?.layer)
         paintBody(cr, image.desk.layer);
-    effects.paintFront(cr, frame, image);
+    if (!image.remains)
+        effects.paintFront(cr, frame, image);
 }

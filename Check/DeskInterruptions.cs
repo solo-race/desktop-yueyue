@@ -18,7 +18,7 @@ static partial class Checks
             var before = t.State;
             bool Frozen(Frame f) => f.Plan == before.Plan && f.Feet == before.Feet &&
                 f.Pose.Rest == before.Pose.Rest && f.Pose.Sit == before.Pose.Sit &&
-                f.Pose.Desk == before.Pose.Desk && f.Pose.Travel == before.Pose.Travel;
+                f.Pose.Desk == before.Pose.Desk && f.Pose.Travel == before.Pose.Travel && f.Pose.PropExit == null;
 
             foreach (var release in new[] { ReleaseKind.Tap, ReleaseKind.Place, ReleaseKind.Cancel })
             {
@@ -105,7 +105,12 @@ static partial class Checks
                 var gesture = before.Pose.Desk;
                 DeskExit? origin = gesture.Motion != DeskMotion.None && elapsed < (action == Stretching ? 12 : 30)
                     ? new(action, gesture.Motion, gesture.Tick, elapsed) : null;
-                t.Expect(f.Pose.DeskExit == origin, "脱离时丢失手势起点、重播或滞留");
+                if (origin is { Source: Reading, Elapsed: > 0 } seat)
+                    origin = seat with { Lift = new(0, Math.Clamp((before.Feet.Y - f.Feet.Y) / t.Sim.Size / .18f, 0, 1)) };
+                t.Expect(f.Pose.DeskExit == origin, "脱离时丢失手势起点、悬垂量、重播或滞留");
+                PropExit? particles = before.Pose.Rest.Cue is PropCue.Ready or PropCue.Scatter && elapsed < 30
+                    ? new(before.Feet, before.Pose.Rest, gesture, elapsed) : null;
+                t.Expect(f.Pose.PropExit == particles, "脱离、落地或再抓时原位消散中断、移位、重播或滞留");
                 return f.Pose.Desk == default && f.Pose.Rest == default &&
                     f.Pose.Sit == 0 && f.Pose.Travel == default;
             }
@@ -281,7 +286,8 @@ static partial class Checks
         held.Steps(ReadStart);
         held.Send(Down, held.Hand);
         held.Sim.SetWorkspace(Wide with { Height = 730 });
-        held.Expect(held.State.Pose.Desk == default && held.State.Pose.Rest == default, "手中遗留悬空桌椅");
+        held.Expect(held.State.Pose.Desk == default && held.State.Pose.Rest == default && held.State.Pose.PropExit == null,
+            "手中遗留悬空桌椅");
         held.Sim.SetWorkspace(Wide);
         held.Send(Cancel);
         held.Expect(held.State.Activity == Idle && held.State.Plan.Reason == Reason.WorkspaceChanged,

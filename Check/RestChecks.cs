@@ -41,8 +41,8 @@ static partial class Checks
                     if (i == 38) t.Expect(f.Pose.Eyes.X > .15f, "点触前未注视 Token");
                     if (i == 83) t.Expect(f.Pose.Eyes.X < -.15f, "未跟随 Token 转移视线");
                 }
-                if (action == StandingUp && i >= 210)
-                    (name, amount) = (PropCue.Dismiss, (i - 210) / 15f);
+                if (action == StandingUp && i >= 195)
+                    (name, amount) = (PropCue.Scatter, (i - 195) / 30f);
                 var support = clip != RestClip.Align || frame is 0 or 6 or 12 ? Contact.Both :
                     frame < 6 ? Contact.Right : Contact.Left;
                 t.Expect(f.Activity == action && f.Progress == phase && f.Plan == start.Plan && f.Plan.Intent == Intent.Rest &&
@@ -156,6 +156,9 @@ static partial class Checks
         t.Send(Down, hand);
         t.Send(Move, hand - Vector2.UnitY * 40);
         var rest = before.Pose.Rest;
+        bool visible = action is SittingDown or Seated or StandingUp || action == Summoning && rest.Tick >= 64;
+        PropExit? particles = visible ? new PropExit(before.Feet, rest, default, 0) : null;
+        t.Expect(t.State.Pose.PropExit == particles, "抓走时应只在原处消散实际织出的椅子");
         t.Expect(Clear(t.State) && t.State.Pose.Unfold == new Unfold(rest.Clip, rest.Frame),
             "真正拎起后未撤椅，或身体未从按下时的姿态接续");
         t.Send(Cancel);
@@ -169,7 +172,7 @@ static partial class Checks
         t.Send(Up, t.Hand);
         t.Expect(t.State.Activity == Idle && Clear(t.State), "再抓再放后恢复了旧坐姿");
         t.Steps(30);
-        t.Expect(t.State.Pose.Unfold == default, "再次抓放后未能伸直");
+        t.Expect(t.State.Pose.Unfold == default && t.State.Pose.PropExit == null, "再次抓放后未能伸直或清除粒子");
 
         t = During();
         hand = t.Hand;
@@ -224,7 +227,7 @@ static partial class Checks
         t.Sim.SetWorkspace(shifted with { Top = -480, Height = 480 });
         t.Expect(t.State.Pose.Rest == pose.Rest, "未改变位置的工作区调整打断了休息");
         t.Sim.SetWorkspace(shifted with { Height = 560 });
-        t.Expect(!t.State.Grounded && Clear(t.State), "工作区改变后手中遗留悬空椅子");
+        t.Expect(!t.State.Grounded && Clear(t.State) && t.State.Pose.PropExit == null, "工作区改变后手中遗留悬空椅子");
         t.Sim.SetWorkspace(shifted);
         t.Send(Cancel);
         t.Expect(t.State.Activity == Idle && Clear(t.State), "工作区恢复后旧姿态重现");

@@ -48,6 +48,27 @@ for (const [name, points] of [['Desk', [...model.legs, ...model.rail, model.top]
         const i = ((Math.round(v) - top) * w + Math.round(u) - left) * 4 + 3;
         check(Math.max(pixels[i], pixels[i - 8 * w]) >= 224, `${name} 编织锚点偏离实物：${u},${v}`);
     }
+    const edge = (562 - top) * w * 4;
+    check(pixels.subarray(edge - w * 4, edge).some((v, i) => i % 4 === 3 && v >= 224) &&
+        !pixels.subarray(edge).some(v => v), `${name} 桌脚未贴齐鞋底`);
+}
+
+// 逐层测量，不让鞋底掩盖悬空的椅脚或桌脚。原片的透明裁幅不是落地点。
+function grounded(f, image) {
+    const floor = f.feet.y - image.top;
+    for (const [name, layer] of [['椅', image.chair], ['桌', image.desk.layer]]) {
+        for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
+            const pixels = raster(scale, cr => {
+                cr.translate(0, Math.round(floor) - floor);
+                paintBody(cr, layer);
+            });
+            const edge = Math.round(floor) * scale * WIDTH * scale * 4;
+            const row = pixels.subarray(edge - WIDTH * scale * 4, edge);
+            check(row.some((v, i) => i % 4 === 3 && v > 128) &&
+                !pixels.subarray(edge).some((v, i) => i % 4 === 3 && v > 128),
+            `${name}脚悬空或超出底边：${scale}×`);
+        }
+    }
 }
 
 // 检查导出→打包→前景的同一拍。透明的手部孔洞也要替换进静态桌面，不能叠画。
@@ -97,6 +118,12 @@ function attachment(frame, image) {
     const waist = fx - (frame.activity === 'Stretching' ? 0 : 11);
     check(image.boxes.some(([x, y, w, h]) => x <= waist && x + w > waist && y <= fy - 128 && y + h > fy - 128),
         `腰部无法抓取：${image.index}`);
+    picks(image);
+}
+
+function picks(image) {
+    const layer = image.desk?.layer;
+    check(image.boxes.length, `身体无法抓取：${image.index}`);
     for (const scale of [1, 2]) {
         const pet = raster(scale, cr => paintBody(cr, image));
         const foreground = layer && raster(scale, cr => paintBody(cr, layer));
@@ -188,6 +215,7 @@ function weave(at, item) {
     }
     const glow = renderer.prepare(at(-6));
     check(glow.desk.cue === 'Glow' && glow.desk.layer.pixels === model[item], '桌面尚未织完');
+    grounded(at(-6), glow);
 }
 
 // 两次消散均从上一拍原片开始。上、下半幅同时蚀开且不再长回，不能是反向扫过。
@@ -306,6 +334,51 @@ function visible(at, work) {
     }
 }
 
+// 相机留在抓起前的位置。人物即使已经出了画布，原桌、原椅和两层星屑仍能独立看见。
+function remains(f, im, start, elapsed, far) {
+    const at = layer => elapsed + (layer?.motes ? Math.round(layer.amount * 30) : 0);
+    const old = im.remains;
+    if (!start.chair || at(start.chair) >= 30) {
+        check(!old, `退场结束后又补出家具：${f.step}`);
+        return;
+    }
+    const table = start.desk?.layer && at(start.desk) < 30;
+    check(old?.left === start.left && old.top === start.top && old.spell.cue === 'Scatter' &&
+        near(old.chair.amount, at(start.chair) / 30) && !!old.desk === !!table && !old.desk?.patch,
+    `桌椅跟手、接触残留或消散重播：${f.step}`);
+    if (table)
+        check(old.desk.cue === 'Scatter' && near(old.desk.amount, at(start.desk) / 30) &&
+            old.desk.cover === start.desk.cover && old.desk.item === start.desk.item,
+        `退场中物品变样：${f.step}`);
+    for (const [layer, base] of [[old.chair, start.chair], [old.desk?.layer, start.desk?.layer]]) {
+        if (!layer)
+            continue;
+        check(near(layer.x, base.x) && near(layer.y, base.y), `桌椅没有原地消散：${f.step}`);
+        if (!elapsed && !(layer === old.desk?.layer && start.desk.patch))
+            check(data(base.pixels).every((v, i) => v === layer.pixels[i]), `拖离时家具突然变化：${f.step}`);
+    }
+    if (!far || elapsed !== 14)
+        return;
+    check(Math.abs(im.left - old.left) > WIDTH || Math.abs(im.top - old.top) > HEIGHT, '未把身体拖出原画布');
+    const draw = (scale, layers) => raster(scale, cr => {
+        cr.translate(im.left - old.left, im.top - old.top);
+        paintPet(cr, f, {...im, remains: layers});
+    });
+    for (const scale of [1, 2]) {
+        const all = draw(scale, old);
+        for (const name of ['spell', 'desk']) {
+            if (!old[name])
+                continue;
+            const plain = draw(scale, {...old, [name]: {...old[name], motes: []}});
+            let changed = 0;
+            for (let i = 0; i < all.length; i += 4)
+                if (all[i + 3] > 50 && (Math.abs(all[i] - plain[i]) > 30 || all[i + 3] - plain[i + 3] > 30))
+                    changed++;
+            check(changed > 30 * scale ** 2, `离开原画布后看不见星屑：${name} / ${f.step}`);
+        }
+    }
+}
+
 // 同一拍先原位松开，再拎离；倒序取退出帧，不能依赖宿主缓存或重放道具。
 function interrupt(f, work, edge = 0) {
     const start = renderer.prepare(f);
@@ -324,7 +397,7 @@ function interrupt(f, work, edge = 0) {
     const exit = track.slice(wait);
     for (const frame of [held, paused, resumed, regrab, ...track.slice(0, wait)]) {
         const image = renderer.prepare(frame);
-        check(image.index === start.index && image.desk?.patch === start.desk?.patch &&
+        check(!image.remains && image.index === start.index && image.desk?.patch === start.desk?.patch &&
             image.desk?.layer?.pixels === start.desk?.layer?.pixels && image.chair?.pixels === start.chair?.pixels &&
             image.desk?.motes === start.desk?.motes && image.spell?.motes === start.spell?.motes &&
             JSON.stringify(frame.pose.rest) === JSON.stringify(f.pose.rest) &&
@@ -339,8 +412,27 @@ function interrupt(f, work, edge = 0) {
         new Set(route.slice(0, duration)).size >= duration / 2 &&
         route[duration] === lifted && route[duration + 1] === Align[0],
     `收手、拎起或松手错拍：${f.step}`);
+    const shoulders = [];
     for (let i = exit.length - 1; i >= 0; i--) {
         const image = renderer.prepare(exit[i]);
+        remains(exit[i], image, start, exit[i].step - exit[0].step, edge && !stretch);
+        if (!edge && ['Reading', 'Working'].includes(f.activity) && i <= duration) {
+            // 按实际合成变换量肩心，30 Hz 相邻画面不应在收手、伸腿的交界突然窜动。
+            const {crop, shoulders: [a, b]} = poses[image.index];
+            const dx = (a - crop[0]) * image.sx, dy = (b - crop[1]) * image.sy;
+            const c = Math.cos(image.angle), s = Math.sin(image.angle);
+            const u = image.x + c * dx - s * dy, v = image.y + s * dx + c * dy;
+            shoulders[i] = [u, v];
+            if (i + 2 <= duration)
+                check(Math.hypot(u - shoulders[i + 2][0], v - shoulders[i + 2][1]) < 8,
+                    `拎起时肩心突跳：${f.step} + ${i}`);
+            if (i === 0 || i === duration)
+                check(image.angle === 0, '离座首尾有残余摆角');
+            if (i === 7)
+                check(image.angle > .01 && image.face === 'blink', '拎起时未眨眼或手脚没有滞后');
+            if (i % 2 === 0)
+                picks(image);
+        }
         if (stretch && i > 0 && i < duration) {
             const {clip, frame} = exit[i].pose.unfold;
             check(image.index === clips[clip][frame], `落臂与支撑姿态不符：${f.step} + ${i}`);

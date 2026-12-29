@@ -230,6 +230,29 @@ static partial class Checks
 
     private static void DragFromChair()
     {
+        // 拿起后肩心跟手，摆动来自实际位移，换向有惯性。放开当拍保持原姿而非跳回垂直。
+        var sway = DeskTrial(hint: true);
+        sway.Steps(WorkStart + 72);
+        var high = sway.Hand - Vector2.UnitY * 90;
+        var right = high + Vector2.UnitX * 60;
+        sway.Send(Down, sway.Hand);
+        sway.Send(Move, high);
+        sway.Expect(sway.State.Pose.DeskExit is { Lift: { X: 0, Y: 0 } }, "离座首拍没有沿用敲键姿");
+        sway.Ramp(high, right, 8);
+        sway.Expect(sway.Hand == right && sway.State.Pose is { Blink: 1, DeskExit.Lift: { X: < -.3f, Y: 1 } },
+            "右拖未跟手、眨眼或没有向左摆动");
+        sway.Ramp(right, high, 10);
+        var pose = sway.State.Pose.DeskExit;
+        sway.Expect(sway.Hand == high && pose is { Lift.X: > .1f }, "向左拖动后手脚没有随之回摆");
+        sway.Send(Cancel);
+        sway.Expect(sway.State.Activity == Falling && sway.State.Pose.DeskExit == pose, "松手当拍横摆跳变");
+        sway.Steps(4);
+        sway.Expect(sway.State.Pose is { DeskExit.Lift.X: > 0 and < .1f, Unfold: { Clip: RestClip.Align, Frame: 12 } },
+            "撤手伸腿后没有卸力转正");
+        sway.Steps(8);
+        sway.Expect(sway.State.Pose is { DeskExit: null, PropExit: null, Unfold.Clip: RestClip.None },
+            "悬垂延误转正或道具消散");
+
         var early = DeskTrial();
         early.Steps(ReadStart + 1844);
         early.Send(Down, early.Hand);

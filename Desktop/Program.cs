@@ -27,6 +27,8 @@ using var pipe = new BufferedStream(Console.OpenStandardInput());
 var line = new byte[16 * 1024];
 var events = new Input[64];
 Simulation? simulation = null;
+// 管道最多一帧在途。再抓只认本工作区最近两次回帧的锚点，不能由输入指定脚位。
+Pick? last = null, previous = null;
 long number = 1;
 try
 {
@@ -61,13 +63,23 @@ try
                 "Leave" => Pointer.Leave,
                 _ => throw new ArgumentException()
             };
+            Pick? pick = null;
+            if (sample.PickStep is long step)
+            {
+                pick = last?.Step == step ? last : previous;
+                if (kind != Pointer.Down || pick?.Step != step || pick?.Area != area)
+                    throw new ArgumentException();
+            }
             batch[i] = new(simulation.Elapsed + TimeSpan.FromMicroseconds(sample.OffsetUs),
-                kind, new(sample.X, sample.Y));
+                kind, new(sample.X, sample.Y), pick?.Feet);
         }
         // 重放提示覆盖本段。实机在段末才知道的信号只影响下一段，暂停时不轮询。
         if (!detectWork) simulation.WorkHint = request.WorkHint;
         simulation.Advance(elapsed, batch);
         var frame = simulation.State;
+        previous = last;
+        last = frame.Activity is Activity.Held or Activity.Falling or Activity.Sliding
+            ? new(frame.Step, area, frame.Feet) : null;
         if (detectWork && simulation.Elapsed >= nextProbe)
         {
             // 已选定的活动、走动休息和续做都不消费提示，不必在这半小时反复查进程。
@@ -107,4 +119,5 @@ readonly record struct Request(int ElapsedUs, Area Area, Sample[] Inputs, bool W
 [method: JsonConstructor]
 readonly record struct Area(float X, float Y, float Width, float Height);
 [method: JsonConstructor]
-readonly record struct Sample(int OffsetUs, string Kind, float X, float Y);
+readonly record struct Sample(int OffsetUs, string Kind, float X, float Y, long? PickStep = null);
+readonly record struct Pick(long Step, Area Area, System.Numerics.Vector2 Feet);

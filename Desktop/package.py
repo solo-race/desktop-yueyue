@@ -14,7 +14,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 DESKTOP = Path(__file__).resolve().parent
 OUTPUT = DESKTOP.parent / "local/output"
 BIN = DESKTOP / "bin/Release/net10.0"
-EXTENSION = ("metadata.json", "extension.js", "pipe.js", "render.js", "tail.js",
+EXTENSION = ("metadata.json", "extension.js", "pipe.js", "pointer.js", "render.js", "tail.js",
              "atlas.js", "blocks.js", "spell.js", "desk.js")
 RUNTIME = ("Desktop.dll", "Desktop.deps.json", "Desktop.runtimeconfig.json", "Yueyue.dll")
 ACTOR = ("vesper-4d",)

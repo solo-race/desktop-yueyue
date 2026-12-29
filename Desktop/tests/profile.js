@@ -134,11 +134,14 @@ async function measure({Renderer, WIDTH, HEIGHT, paintBehind, paintFront}, bind)
             const frame = JSON.parse(line.slice(split + 1));
             const image = renderer.prepareAsync ? await renderer.prepareAsync(frame) : renderer.prepare(frame);
             const b = now();
-            displaySprite(chair, image.chair, last?.chair);
+            const props = image.remains ?? image;
+            const previous = last?.remains ?? last;
+            const dx = props.left - image.left, dy = props.top - image.top;
+            displaySprite(chair, props.chair, previous?.chair, dx, dy);
             const before = bytes;
             displaySprite(body, image, last);
             const bodyBytes = bytes - before;
-            displaySprite(desk, image.desk?.layer, last?.desk?.layer);
+            displaySprite(desk, props.desk?.layer, previous?.desk?.layer, dx, dy);
             last = image;
             const c = now();
             cr.setOperator(Cairo.Operator.CLEAR);

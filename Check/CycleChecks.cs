@@ -38,6 +38,16 @@ static partial class Checks
             && !night.Sim.Wake(), "命中应唤醒一次");
         night.Steps(10 * minute, f => night.Expect(f.Plan.Intent != Intent.Sleep, "叫醒后不应立即再次睡着"));
 
+        // 站立决策时尚未达到最短清醒时长，歇好脚时已经困了。
+        var rest = new Trial(2, localTime: new(1, 0));
+        rest.Sim.Restore(new RoutineSnapshot { AwakeTicks = 20 * minute - 5 * Hz, Pressure = .5, Fatigue = .9f },
+            TimeSpan.Zero);
+        rest.Until(f => f.Activity == Seated, 10 * Hz, "应先歇脚");
+        var seat = rest.State.Feet;
+        rest.Until(f => f.Activity != Seated, 10 * Hz, "短休未结束");
+        rest.Expect(rest.State.Activity == Sleeping && rest.State.Feet == seat && rest.State.Pose.Sit == 1
+            && rest.State.Pose.Desk == default && rest.Sim.Snapshot.IsValid(), "已坐稳犯困时应就地入睡，不起身或织桌");
+
         // 同一份睡意，白天还需近期负荷和腿脚疲劳才会小憩。
         static Trial Noon(double load, float fatigue)
         {
@@ -125,8 +135,13 @@ static partial class Checks
         restart.Send(Pointer.Down, restart.Hand);
         restart.Expect(restart.State.Activity == Held && restart.Sim.Snapshot.Focus == Intent.Idle,
             "抓取不能保存为正在专注");
+        var seat = restart.State.Feet;
+        restart.Send(Pointer.Move, restart.Hand - Vector2.UnitY * restart.Sim.Size);
+        restart.Steps(9);
+        restart.Expect(restart.State.Pose.PropExit is { Elapsed: 9, Feet: var origin } && origin == seat,
+            "从专注间的抬头姿态抓走应在原处消散桌椅");
         restart.Sim.SyncClock(new(11, 6), TimeSpan.FromSeconds(30));
         restart.Expect(restart.State.Activity == Idle && restart.State.Grounded
-            && restart.State.Velocity == Vector2.Zero, "锁屏后不能延续旧抓取");
+            && restart.State.Velocity == Vector2.Zero && restart.State.Pose.PropExit == null, "锁屏后不能延续旧抓取和粒子");
     }
 }

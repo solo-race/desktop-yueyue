@@ -37,6 +37,7 @@ async function receive() {
 try {
     pipe.tick(area);
     pipe.input('Down', 640, 610);
+    pipe.input('Move', 940, 370);
     for (let i = 0; i < 1000; i++)
         pipe.tick(area);
     const first = await receive();
@@ -46,8 +47,10 @@ try {
     pipe.tick(area);
     const held = await receive();
     check(held.activity === 'Held' && held.step === 15, '积压时间最多推进 250 ms');
+    check(held.feet.x === 940 && held.feet.y === 480 && held.pose.reaction.kind === 'Struggle' &&
+        held.pose.reaction.effort > 0, '一步拖出身体后仍要跟手并开始挣扎');
 
-    pipe.input('Up', 640, 610);
+    pipe.input('Up', 940, 370);
     pipe.pause();
     await delay(300);
     pipe.tick(area);
@@ -55,14 +58,15 @@ try {
     check(resumed.step === held.step && resumed.interactions.lastRelease === 'Cancel',
         '暂停时应丢弃待发输入，恢复时取消原抓取且不追帧');
 
-    pipe.input('Down', 640, 610);
+    pipe.input('Down', 940, 370);
     for (let i = 0; i < 500; i++)
-        pipe.input('Move', 640 + i / 10, 610 - i / 5);
-    pipe.input('Up', 690, 510);
+        pipe.input('Move', 940 + i / 10, 370 - i / 5);
+    pipe.input('Up', 990, 270);
     pipe.tick(area);
     const released = await receive();
     check(released.activity !== 'Held' && released.interactions.grabs === 2 &&
-        released.interactions.releases === 2, '高频拖动不能挤掉按下或松开');
+        released.interactions.releases === 2 && released.interactions.lastRelease !== 'Cancel',
+        '高频拖动不能挤掉按下或松开');
     pipe.tick(area);
     pipe.pause();
     await pipe._flight;
@@ -78,6 +82,48 @@ try {
 check(pipe._process.get_successful() && !frames.length && !errors.length,
     '关闭时应完成在途 I/O、停止回调且子进程正常退出');
 check(GLib.file_test(memory, GLib.FileTest.IS_REGULAR), '正常关闭应保存到测试目录');
+
+// 快速抛出后，画面可能还停在松手前，或者下一帧仍在读图。
+// 接住不应漏掉，也不能把这段飞行当成第二次甩动。
+for (const shownActivity of ['Held', 'Falling', '在途']) {
+    const toss = start();
+    try {
+        toss.tick(area);
+        await receive();
+        toss.input('Down', 640, 610);
+        toss.input('Move', 900, 310);
+        if (shownActivity !== 'Held')
+            toss.input('Up', 930, 310);
+        toss.tick(area);
+        const shown = await receive();
+        if (shownActivity === 'Held') {
+            check(shown.activity === 'Held', '未显示抓住的画面');
+            toss.input('Up', 930, 310);
+        } else {
+            check(shown.activity === 'Falling' && shown.interactions.lastRelease === 'Toss', '未开始抛落');
+        }
+        const {x, y} = shown.feet;
+        await delay(83);
+        const pending = shownActivity === '在途';
+        if (pending)
+            toss.tick(area);
+        toss.input('Move', x - 22, y - 142);
+        toss.input('Down', x - 22, y - 142);
+        if (pending)
+            check((await receive()).feet.x > x + 40, '在途帧未飞出原命中区');
+        toss.tick(area);
+        const caught = await receive();
+        check(caught.activity === 'Held' && caught.interactions.grabs === 2 &&
+            caught.feet.x === x && caught.feet.y === y, `没有在画面上接住月月：${shownActivity}`);
+        toss.input('Up', x - 22, y - 142);
+        toss.tick(area);
+        const drop = await receive();
+        check(drop.interactions.lastRelease === 'Place' && drop.interactions.roughs === 1,
+            '接住后原地松手不应继承飞行速度');
+    } finally {
+        await toss.close();
+    }
+}
 
 // 冷读也占用唯一的在途名额。换工作区、停用时，迟到的贴图不能重新点亮旧画面。
 let finish, requests = 0;

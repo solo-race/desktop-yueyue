@@ -71,11 +71,13 @@ modules:
       atlas: Desktop/gnome/atlas.js
       motion_blocks: Desktop/gnome/blocks.js
       frames: Desktop/gnome/pipe.js
+      pointer: Desktop/gnome/pointer.js
       renderer: Desktop/gnome/render.js
       token_and_chair: Desktop/gnome/spell.js
       desk_props: Desktop/gnome/desk.js
       tail: Desktop/gnome/tail.js
       pipe_test: Desktop/tests/pipe.js
+      pointer_test: Desktop/tests/pointer.js
       renderer_test: Desktop/tests/render.js
       desk_test: Desktop/tests/desk.js
       reaction_test: Desktop/tests/reactions.js

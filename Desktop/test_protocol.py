@@ -65,6 +65,33 @@ class Protocol(unittest.TestCase):
             self.assertEqual(child.stdout.read(), "")
             self.assertEqual(child.stderr.read(), "")
 
+    def test_catch_displayed_frame(self):
+        toss = request(0, event("Down"), event("Move", x=900, y=310), event("Up", x=930, y=310))
+        shown, = self.replay([toss])
+        self.assertEqual(shown["activity"], "Falling")
+        x, y = shown["feet"].values()
+        down = event("Down", 83_000, x - 22, y - 142)
+        # 普通回放仍按事件时刻判定。指定显示拍也只能抓身体，不能把空白处当成抓点。
+        for press in (down, down | dict(pickStep=shown["step"], x=x - 70)):
+            _, miss = self.replay([toss, request(83_000, press)])
+            self.assertEqual((miss["activity"], miss["interactions"]["grabs"]), ("Falling", 1))
+        for flight in ([], [request(33_333)]):
+            *_, caught, moved = self.replay([
+                toss, *flight, request(83_000, down | dict(pickStep=shown["step"])),
+                request(0, event("Move", x=x - 72, y=y - 82)),
+            ])
+            self.assertEqual((caught["activity"], caught["feet"]), ("Held", shown["feet"]))
+            self.assertEqual(moved["feet"], dict(x=x - 50, y=y + 60))
+
+        # 不接受已过期、未发出或换工作区前的锚点，也不接受任意输入坐标充当脚位。
+        press = down | dict(pickStep=shown["step"])
+        for lines in ([toss, request(33_333), request(33_333), request(83_000, press)],
+                      [toss, request(83_000, press, area=AREA | dict(x=100))],
+                      [toss, request(83_000, press | dict(pickStep=1))],
+                      [toss, request(83_000, press | dict(catchFeet=shown["feet"]))]):
+            result = subprocess.run(COMMAND, input="\n".join(lines), text=True, timeout=5, capture_output=True)
+            self.assertEqual((result.returncode, len(result.stdout.splitlines())), (2, len(lines) - 1))
+
     def test_travel(self):
         # 以不整除 60 Hz 的间隔取样，不依赖绘制端自己的步态时钟。
         frames = subprocess.run(COMMAND, input=(request(70_000) + "\n") * 900,
@@ -197,9 +224,14 @@ class Protocol(unittest.TestCase):
                 self.assertEqual(f["pose"]["rest"], NO_REST)
                 self.assertEqual(f["pose"]["desk"], NO_DESK)
             for elapsed, f in ((0, dragged), (15, mid)):
+                self.assertEqual(f["pose"]["propExit"],
+                                 dict(feet=frame["feet"], rest=frame["pose"]["rest"],
+                                      desk=frame["pose"]["desk"], elapsed=elapsed))
                 self.assertEqual(f["pose"]["deskExit"],
-                                 dict(source=activity, motion=motion, tick=tick, elapsed=elapsed, origin=None))
+                                 dict(source=activity, motion=motion, tick=tick, elapsed=elapsed, origin=None,
+                                      lift=dict(x=0, y=0)))
             self.assertIsNone(end["pose"]["deskExit"])
+            self.assertIsNone(end["pose"]["propExit"])
             self.assertEqual(dragged["pose"]["unfold"], dict(clip="Sit", frame=90))
 
     def test_reaction_clock(self):
@@ -262,6 +294,7 @@ class Protocol(unittest.TestCase):
             "", "{", "{}", request(-1), request(250_001), request(area=AREA | dict(width=0)),
             request(0, event("Move", -1)), request(0, event("Move", 1)),
             request(2, event("Down", 2), event("Move", 1)),
+            request(0, event("Down") | dict(pickStep=-1)), request(0, event("Up") | dict(pickStep=0)),
             request(0, event("private-value")), request(0, event("down")),
             request(0, event(0)), request(0, event("Move", x=1e39)),
             request(0, dict(kind="Up", offsetUs=0, x=1)), request(0, None),
