@@ -73,7 +73,7 @@ public sealed partial class Simulation
         {
             var seat = feet;
             seat.X = RestX(seat.X, snapshot.Focus);
-            if (DeskFits && (map is null || map.IsSafe(seat)))
+            if (DeskFits && (map is null || map.IsSafe(seat)) && !SeatBlocked(seat.X, snapshot.Focus))
             {
                 feet = seat;
                 routine = snapshot.Focus;
@@ -87,6 +87,7 @@ public sealed partial class Simulation
             else BeginFreeTime();
         }
         ResumeAfterGap(gap);
+        CheckCover();
     }
 
     private void ResetForReturn()
@@ -115,10 +116,9 @@ public sealed partial class Simulation
         Memory = Memory.Fade(gap);
         Recover(gap.TotalSeconds);
         // 恢复时指针可能已离开；短时表情不过夜。
-        stillPoint = null;
+        ForgetPointer();
+        headGesture = default;
         propExit = null;
-        dwell = 0;
-        lookUntil = 0;
         if (gap >= TimeSpan.FromSeconds(12))
         {
             displeasure = 0;

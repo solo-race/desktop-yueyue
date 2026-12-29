@@ -26,6 +26,7 @@ var json = new JsonSerializerOptions
 using var pipe = new BufferedStream(Console.OpenStandardInput());
 var line = new byte[16 * 1024];
 var events = new Input[64];
+var obstacles = new Workspace[Simulation.MaxObstacles];
 Simulation? simulation = null;
 // 管道最多一帧在途。再抓只认本工作区最近两次回帧的锚点，不能由输入指定脚位。
 Pick? last = null, previous = null;
@@ -35,11 +36,12 @@ try
     while (ReadLine(pipe, line, out int length))
     {
         var request = JsonSerializer.Deserialize<Request>(line.AsSpan(0, length), json);
-        if (request.ElapsedUs is < 0 or > 250_000 || request.Inputs.Length > events.Length)
+        if (request.ElapsedUs is < 0 or > 250_000 || request.Inputs.Length > events.Length ||
+            request.Scene?.ProtectedAreas.Length > obstacles.Length)
             throw new ArgumentException();
 
         var area = request.Area;
-        var workspace = new Workspace(area.X, area.Y, area.Width, area.Height);
+        var workspace = area.AsWorkspace();
         var elapsed = TimeSpan.FromMicroseconds(request.ElapsedUs);
         if (simulation is null)
             simulation = live?.Start(workspace, elapsed) ?? new Simulation(workspace, 240);
@@ -48,6 +50,12 @@ try
             simulation.SetWorkspace(workspace);
             live?.SyncClock(simulation, elapsed);
         }
+
+        // 布局保护先于输入，首帧、恢复旧桌和零时长换窗也不例外。缺省场景不沿用旧坐标。
+        var scene = request.Scene;
+        var regions = scene?.ProtectedAreas ?? [];
+        for (int i = 0; i < regions.Length; i++) obstacles[i] = regions[i].AsWorkspace();
+        simulation.SetWindows(obstacles.AsSpan(0, regions.Length), scene?.Focus?.AsWorkspace());
 
         // 每个偏移都相对同一帧起点；Advance 校验时间顺序、区间和有限坐标。
         var batch = events.AsSpan(0, request.Inputs.Length);
@@ -73,12 +81,18 @@ try
             batch[i] = new(simulation.Elapsed + TimeSpan.FromMicroseconds(sample.OffsetUs),
                 kind, new(sample.X, sample.Y), pick?.Feet);
         }
+        // 指针从身边移到本体时，首个真实 Move 会在事件时刻接管观察。
+        // 这里若先按停采处理，就会打断刚建立的对视，直到下次冷却结束。
+        if (scene?.Cursor == null && (batch.IsEmpty || batch[0].Kind != Pointer.Move))
+            simulation.SamplePointer(null);
         // 重放提示覆盖本段。实机在段末才知道的信号只影响下一段，暂停时不轮询。
         if (!detectWork) simulation.WorkHint = request.WorkHint;
         simulation.Advance(elapsed, batch);
+        // 指针是发请求时才采到的点，不是整段时间都停在这里，也不是拖拽 Move。
+        if (scene?.Cursor is { } point) simulation.SamplePointer(new(point.X, point.Y));
         var frame = simulation.State;
         previous = last;
-        last = frame.Activity is Activity.Held or Activity.Falling or Activity.Sliding
+        last = !frame.Hidden && frame.Activity is Activity.Held or Activity.Falling or Activity.Sliding
             ? new(frame.Step, area, frame.Feet) : null;
         if (detectWork && simulation.Elapsed >= nextProbe)
         {
@@ -115,9 +129,15 @@ static bool ReadLine(Stream stream, Span<byte> buffer, out int length)
 }
 
 [method: JsonConstructor]
-readonly record struct Request(int ElapsedUs, Area Area, Sample[] Inputs, bool WorkHint = false);
+readonly record struct Request(int ElapsedUs, Area Area, Sample[] Inputs, bool WorkHint = false, Scene? Scene = null);
+sealed record Scene(Area[] ProtectedAreas, Area? Focus = null, Point? Cursor = null);
 [method: JsonConstructor]
-readonly record struct Area(float X, float Y, float Width, float Height);
+readonly record struct Point(float X, float Y);
+[method: JsonConstructor]
+readonly record struct Area(float X, float Y, float Width, float Height)
+{
+    public Workspace AsWorkspace() => new(X, Y, Width, Height);
+}
 [method: JsonConstructor]
 readonly record struct Sample(int OffsetUs, string Kind, float X, float Y, long? PickStep = null);
 readonly record struct Pick(long Step, Area Area, System.Numerics.Vector2 Feet);

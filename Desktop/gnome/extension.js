@@ -10,7 +10,8 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {FramePipe} from './pipe.js';
-import {connectPointer} from './pointer.js';
+import {connectPointer, setCovered} from './pointer.js';
+import {cursorPosition, windowScene} from './scene.js';
 import {Renderer, WIDTH, HEIGHT, paintBehind, paintFront} from './render.js';
 
 function sprite() {
@@ -28,14 +29,14 @@ function displaySprite(actor, image, previous, dx = 0, dy = 0) {
     }
     const {surface, width, height} = image;
     const changed = (surface ?? image.pixels) !== (previous?.surface ?? previous?.pixels);
-    // 同一底图只替换眼区或指尖。不同底图即使尺寸相同也要写满整幅，
+    // 同一底图只替换眼区、头部或指尖。不同底图即使尺寸相同也要写满整幅，
     // 只复用显存，不复用上一帧的像素。首次显示或尺寸改变则创建新纹理。
-    const local = surface && surface.base === previous?.surface?.base;
+    const local = changed && surface?.update(previous?.surface);
     if (changed && (local || (image.reuse && width === previous?.width && height === previous?.height))) {
         const texture = actor.get_content();
-        const [x, y, w, h] = local ? surface.rect : [0, 0, width, height];
+        const [x, y, w, h] = local ? local.rect : [0, 0, width, height];
         if (!texture.get_texture().set_region(0, 0, x, y, w, h, w, h,
-            Cogl.PixelFormat.RGBA_8888, w * 4, local ? surface.region : image.pixels))
+            Cogl.PixelFormat.RGBA_8888, w * 4, local ? local.region : image.pixels))
             throw new Error('月月纹理更新失败');
         texture.invalidate();
     } else if (changed) {
@@ -95,6 +96,10 @@ class YueyuePet extends St.Widget {
     }
 
     display(frame, image, area) {
+        if (!frame) {
+            setCovered(this, true);
+            return;
+        }
         const props = image.remains ?? image;
         const previous = this._image?.remains ?? this._image;
         const dx = props.left - image.left;
@@ -111,6 +116,7 @@ class YueyuePet extends St.Widget {
         this.frame = frame;
         this.set_position(image.left, image.top);
         this.set_clip(area.x - image.left, area.y - image.top, area.width, area.height);
+        setCovered(this, false);
         this.show();
         this._behind.queue_repaint();
         this._front.set_translation(dx, dy, 0);
@@ -120,7 +126,7 @@ class YueyuePet extends St.Widget {
     }
 
     vfunc_pick(context) {
-        if (!this._image || !this.reactive || !this.should_pick(context))
+        if (!this._image || !this.opacity || !this.reactive || !this.should_pick(context))
             return;
         const box = new Clutter.ActorBox();
         for (const rect of this._image.boxes) {
@@ -137,6 +143,13 @@ export default class YueyueExtension extends Extension {
             this._pet = new Pet((kind, x, y) => {
                 if (this._timer)
                     this._pipe.input(kind, x, y);
+            });
+            // 退出 Shell 时舞台可能先于 disable() 销毁。不能在关机的嵌套主循环里
+            // 继续查询已经销毁的角色，或把迟到的回帧提交给它的纹理。
+            this._pet.connect('destroy', () => {
+                this._stopTimer();
+                this._pipe?.close();
+                this._pipe = this._pet = null;
             });
             Main.layoutManager.addChrome(this._pet);
             this._button = new PanelMenu.Button(0.5, '月月');
@@ -195,12 +208,14 @@ export default class YueyueExtension extends Extension {
             this._failed(error);
             return;
         }
-        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 33, () => {
-            this._pet.syncPointer();
-            this._pipe.tick(this._area);
+        const tick = () => {
+            const holding = this._pet.syncPointer();
+            this._pipe.tick(this._area, windowScene(global, this._area),
+                () => cursorPosition(global, this._area, this._pet, holding));
             return GLib.SOURCE_CONTINUE;
-        });
-        this._pipe.tick(this._area);
+        };
+        this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 33, tick);
+        tick();
     }
 
     _failed(error) {
@@ -209,20 +224,23 @@ export default class YueyueExtension extends Extension {
         Main.notifyError('月月已暂停', error.message);
     }
 
-    _pause() {
+    _stopTimer() {
         if (!this._timer)
             return;
         GLib.Source.remove(this._timer);
         this._timer = 0;
-        this._pet.hide();
-        this._pipe.pause();
         this._renderer.cancel();
     }
 
+    _pause() {
+        if (!this._timer)
+            return;
+        this._stopTimer();
+        this._pet.hide();
+        this._pipe.pause();
+    }
+
     disable() {
-        this._pause();
-        this._pipe?.close();
-        this._pipe = null;
         this._pet?.destroy();
         this._renderer = null;
         this._button?.destroy();

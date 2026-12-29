@@ -18,8 +18,12 @@ public sealed partial class Simulation
     public void SetActivityMap(ActivityMap? layout)
     {
         if (layout == map) return;
+        if (layout != null && (obstacles.Length != 0 || pendingWindow != null))
+            throw new ArgumentException("请先撤销底边保护区。", nameof(layout));
         if (layout is not null && (layout.Bounds != desk || layout.Size != Size))
             throw new ArgumentException("活动地图的工作区和身高须与模拟一致。", nameof(layout));
+        activeWindow = null;
+        if (cursor.HasValue) ForgetPointer();
         map = layout;
         route = [];
         if (activity == Held && drag.CanTap) Detach();
@@ -74,7 +78,7 @@ public sealed partial class Simulation
         TickAutonomy();
         if (activity is not (Walking or Turning)) route = [];
         // 平面上还可以沿纵向走，窄而高的区域不必等待一次不可能的横向出行。
-        bool vertical = activity == Looking && !ChairPlan && MaxX - MinX < 3 * StrideLength * Size;
+        bool vertical = activity == Looking && !ChairPlan && !Inviting && MaxX - MinX < 3 * StrideLength * Size;
         if (age != 0 || !(vertical || activity == Turning && clip == TurnOut)) return;
         if (ChairPlan && !vertical)
         {

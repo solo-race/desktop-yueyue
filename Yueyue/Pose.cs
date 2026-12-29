@@ -6,38 +6,22 @@ namespace Yueyue;
 
 public sealed partial class Simulation
 {
-    private const int DwellTicks = 21, DrowsyTicks = 2 * Hz;
-    private Vector2? stillPoint;
-    private Vector2 focus, eyes, head;
+    private const int DrowsyTicks = 2 * Hz;
+    private Vector2 eyes, head;
     private Unfold unfold;
     private DeskExit? deskExit;
     private PropExit? propExit;
     private GripExit? gripExit;
-    private int dwell;
-    private long lookUntil;
-
-    private bool Attentive => step < lookUntil;
     private bool CanSettleGrip => Interrupted || activity is Idle or Looking;
     private Expression Mood => Warning || displeasure > 0 || (activity == Held && drag.Rough) ? Grumpy
         : reaction.Kind == ReactionKind.Smile ? Happy
         : reaction.Kind == ReactionKind.Nod ? Proud
         : activity == Seated && age >= DrowsyTicks && !Attentive ? Drowsy : Calm;
 
-    private void Observe(Input input)
-    {
-        if (input.Kind is Pointer.Leave or Pointer.Cancel) stillPoint = null;
-        else
-        {
-            if (stillPoint is { } p && Vector2.Distance(p, input.Position) < Size * .07f) return;
-            stillPoint = input.Position;
-        }
-        dwell = 0;
-        lookUntil = Math.Min(lookUntil, step + 24); // 指针移开，目光在原地稍作停留。
-    }
-
     private void Detach()
     {
         drag.CanTap = false;
+        headGesture = default;
         // 反应立即结束，只让可见的身体沿原姿收手、转正；待收步的请求还没有画面。
         if (reaction is { Kind: ReactionKind.Fold, Tick: >= 0 })
             gripExit = new(reaction, 0);
@@ -146,20 +130,14 @@ public sealed partial class Simulation
             gripExit = elapsed < ticks && CanSettleGrip ? grip with { Elapsed = elapsed } : null;
         }
         displeasure = MathF.Max(0, displeasure - Dt / 12);
-        Vector2 eyeOrigin = feet - new Vector2(0, Size * (.84f - .17f * Sit));
-        // 同一停留点只触发一次。持握和落地中不计时。
-        if (!Interrupted && !Warning && stillPoint is { } p && dwell < DwellTicks && ++dwell == DwellTicks
-            && Vector2.Distance(p, eyeOrigin) <= 2.4f * Size)
-        {
-            focus = p;
-            lookUntil = step + 2 * Hz;
-        }
+        TickAttention();
+        TickGesture();
 
         // 使用屏幕方向，不随角色翻面而镜像。
         var body = Body;
         bool atDesk = body.Action is Reading or Working;
         Vector2 gaze = Attentive
-            ? Vector2.Clamp((focus - eyeOrigin) / Size, -Vector2.One, Vector2.One)
+            ? Vector2.Clamp((focus - EyeOrigin) / Size, -Vector2.One, Vector2.One)
             : activity == Looking ? new(.8f * MathF.Sin(Progress * MathF.Tau), -.2f)
             : activity == Turning && clip == TravelClip.TurnOut ? new(direction * .55f, 0)
             : body.Action == Summoning ? SpellGaze(body.Tick)
@@ -278,9 +256,9 @@ public sealed partial class Simulation
 
     private Pose CurrentPose()
     {
-        float blink = MathF.Max(0, 1 - MathF.Abs(step % 229 - 170) / 5f);
+        float blink = MathF.Max(ReplyBlink(), 1 - MathF.Abs(step % 229 - 170) / 5f);
         var (action, tick, phase) = Body;
-        var rest = SampleRest(action, tick);
+        var rest = Inviting && lookKind == SocialKind.Greet ? Greeting() : SampleRest(action, tick);
         // 顺裙松手时原片也有一次眨眼；和自主眨眼取较深的一次，不覆盖坐稳后的困倦。
         if (rest.Clip == RestClip.Sit)
             blink = MathF.Max(blink, rest.Frame switch { 57 or 61 => .55f, >= 58 and <= 60 => 1, _ => 0 });
@@ -290,6 +268,7 @@ public sealed partial class Simulation
             blink = MathF.Max(blink, lift.Lift.Y * Math.Clamp((5 - Math.Abs(lift.Elapsed - 7)) / 3f, 0, 1));
         Travel travel = action is Walking or Turning ? new(clip, direction, phase) : default;
         return new(Mood, Attentive, eyes, head, Mood == Drowsy ? .55f + .45f * blink : blink,
-            CurrentTail(), travel, Sit, rest, unfold, SampleDesk(action, tick), exit, CurrentReaction, gripExit, propExit);
+            CurrentTail(), travel, Sit, rest, unfold, SampleDesk(action, tick), exit, CurrentReaction, gripExit, propExit,
+            Attentive ? new(lookKind, (int)(step - lookBegan)) : default, headGesture);
     }
 }

@@ -155,7 +155,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundles", type=Path, nargs="+")
     parser.add_argument("--loops", type=int, default=1)
-    parser.add_argument("--scenes", nargs="+", choices="idle walk read work interrupt drag switch blink".split(),
+    parser.add_argument("--scenes", nargs="+", choices="idle social walk read work interrupt drag switch blink".split(),
                         help="default: all real windows; blink selects an additional fixed-eye stress test")
     parser.add_argument("--cold", action="store_true", help="advise drop only on disposable copies, then retest hot")
     parser.add_argument("--paced", action="store_true", help="leave at least 33 ms between frame starts")

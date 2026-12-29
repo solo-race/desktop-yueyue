@@ -19,13 +19,26 @@ printf '%s\n' '{"elapsedUs":16667,"area":{"x":0,"y":0,"width":1280,"height":720}
 
 ## 请求
 
-标准输入为 UTF-8，每行一个 JSON 对象（换行符 LF 前最多 16 KiB）。字段名区分大小写，除可选的 `workHint` 外，以下三项必填，不接受额外或重复字段。
+标准输入为 UTF-8，每行一个 JSON 对象（换行符 LF 前最多 16 KiB）。字段名区分大小写，以下三项必填，另可提供 `scene` 和 `workHint`，不接受额外或重复字段。
 
 - `elapsedUs`：本次推进的微秒数，整数 0–250000。暂停时不累计时间；允许用 0 单独投递事件。
 - `area`：工作区左上角 `x`、`y` 和正值 `width`、`height`。全程使用桌面逻辑像素，向右、向下为正，允许负原点。首行从时间 0 建立模拟，站高 240，脚下锚点在工作区底边中点；后续每行先应用新工作区，再推进。
 - `inputs`：数组，无输入时用 `[]`，最多 64 项。每项含相对本次推进起点的整数微秒 `offsetUs`（0 至 `elapsedUs`，非递减，同刻按数组顺序）、`kind`（`Move`、`Down`、`Up`、`Cancel`、`Leave`）及桌面坐标 `x`、`y`。坐标及工作区边界须为有限单精度数。离开不等于取消抓取；失去抓取时发 `Cancel`。
 
-松手后再抓时，`Down` 可另带 `pickStep`，值为命中画面的 `step`。只认同一工作区最近两次回帧中的 `Held`、`Falling` 或 `Sliding`（宿主最多一帧在途，松手后可能尚未回帧），不可指定脚位。按下时间仍由 `offsetUs` 给出；用画面里的脚位检查身体命中与抓点，不把回帧间的位移当成拖速。省略时按事件发生时的模拟位置判断。
+松手后再抓时，`Down` 可另带 `pickStep`，值为命中画面的 `step`。只认同一工作区最近两次回帧中未隐藏的 `Held`、`Falling` 或 `Sliding`（宿主最多一帧在途，松手后可能尚未回帧），不可指定脚位。按下时间仍由 `offsetUs` 给出；用画面里的脚位检查身体命中与抓点，不把回帧间的位移当成拖速。省略时按事件发生时的模拟位置判断。
+
+## 桌面环境
+
+`scene` 是本次的完整快照，不是增量。例如右侧有弹窗，普通窗口占左半屏，指针在月月右上方：
+
+```json
+{"elapsedUs":33333,"area":{"x":0,"y":0,"width":1280,"height":720},"inputs":[],"scene":{"focus":{"x":0,"y":0,"width":500,"height":720},"protectedAreas":[{"x":1040,"y":330,"width":220,"height":290}],"cursor":{"x":822,"y":469}}}
+```
+
+- 省略或传 `null` 表示无保护区、无焦点、停止环境指针采样。提供对象时 `protectedAreas` 必填，0–12 个与 `area` 同格式的矩形。`focus` 是可空的单个矩形，`cursor` 是可空的有限坐标 `{x,y}`，均可省略。坐标与 `inputs` 共用绝对原点。
+- 首帧、恢复存档及零时长请求也先调用 `SetWindows(protectedAreas, focus)`，再处理输入和推进。保护区不能穿过，普通焦点需稳定后才让位；见[日常互动与让位](companionship.md)。不与 `SetActivityMap` 的合成二维地图叠用。
+- 只有本次实际取到的环境点才在推进结束后调用 `SamplePointer(point)`。它不占用输入队列、不参与抓放、不回填之前的时段。重复位置可以确认停留，不能算作新操作；超过 12 拍未刷新即失效。没有环境点时在推进前传 `null` 清掉旧采样，若第一条事件是身体上的 `Move`，由它在实际事件时刻接手。停用互动另发 `Cancel`。
+- [GNOME 采集](../Desktop/gnome/scene.js)只传几何，不传窗口身份、内容或按键；指针、窗口和近期操作区不进存档。缺省 `scene` 仍可只用真实身体事件做确定性回放。
 
 ## 办公提示
 
@@ -37,7 +50,15 @@ GNOME 实机启动时传 `--detect-work --live`；也可单独传 `--detect-work
 
 每次请求后立即向标准输出写入并刷新一行完整的 [Frame](../Yueyue/Model.cs)，没有外层包装。字段名为 camelCase，向量为 `{"x":…,"y":…}`，枚举为原名字符串。示例得到 `step=1`、`activity="Held"`、`feet=(640,720)`。模拟按 60 Hz 固定步长推进；短间隔可能不增加步号，输入仍会生效。
 
-宿主逐行请求并等候对应回帧。正常关闭标准输入后进程退出 0。请求无效时向标准错误写入行号和错误摘要，退出 2，不为该行回帧，也不继续处理后续请求。
+宿主逐行请求并等候对应回帧。GNOME 的读取上限为 4 KiB（含换行）。正常关闭标准输入后进程退出 0。请求无效时向标准错误写入行号和错误摘要，退出 2，不为该行回帧，也不继续处理后续请求。
+
+`hidden` 为真时不画、不开始抓取、不保留再抓锚点，继续送布局和已按下的松手。`footprint` 的 `left/top/right/bottom` 是身体与随身桌椅的绝对边界，不是拾取区。宿主还须检查 `pose.tail` 与已脱离的 `pose.propExit`。即使有帧在途，仍按新保护区检查已显示的画面，异步读图完成后再检查一次；碰到保护区就撤下整组，不能等下一次回帧才撤。主动让位和被截断的行程用 `plan.reason="MakeRoom"`。
+
+## 目光与轻回应
+
+- `pose.social` 是 `{kind,tick}`，从 0 拍起算。`Approach` 对应逐渐靠近，`Watch` 对应停留；`Acknowledge`、`Nod`、`EyeSmile` 是轻点回应；`Invite`、`Greet` 为主动注视或举手，对应 `Look / Greeting`。没有时为 `None`。不用它暂停原活动或换掉下述 `reaction`。
+- 普通眼片仍按 `eyes` 和 `blink` 采样。站定后的头部取 `pose.gesture`：`cue` 为 `None`、`TiltLeft`、`TiltRight`、`RaiseChin`、`Bow` 或 `EyeSmile`，`amount` 从 0 到 1，收势时回到 0。仅在普通正面身体上局部替换；轻点的 `social.kind="Nod"` 用 `Bow`，不是坐在电脑前的 `reaction.kind="Nod"`。
+- `Greet` 直接取 `pose.rest.clip/frame` 的换脚与举指片，`cue` 始终为 `None`。中断时按 `unfold` 收手。不能因为看到了 `Summon` 的身体帧就画 Token 或椅子。
 
 ## 情绪与打扰
 
@@ -106,7 +127,7 @@ GNOME 实机启动时传 `--detect-work --live`；也可单独传 `--detect-work
 | StandingUp | 225 | Sit | 90 − n，逆序起身 |
 | Departing | 30 | Align | 12 − n，回到正面后结束休息 |
 
-`Align` 第 0 帧复用正面站姿，第 0、6、12 帧双脚支撑。`Align` 第 12 帧、`Summon` 两端和 `Sit` 第 1 帧共用斜侧垂手站姿。椅子织好、余光消散后，双臂才从这个姿态渐渐伸向裙侧。没有起坐或桌前采样时 `pose.rest` 为 `{"clip":"None","frame":0,"tick":0,"cue":"None","amount":0}`。
+`Align` 第 0 帧复用正面站姿，第 0、6、12 帧双脚支撑。`Align` 第 12 帧、`Summon` 两端和 `Sit` 第 1 帧共用斜侧垂手站姿。椅子织好、余光消散后，双臂才从这个姿态渐渐伸向裙侧。没有起坐、桌前或致意采样时 `pose.rest` 为 `{"clip":"None","frame":0,"tick":0,"cue":"None","amount":0}`。
 
 **道具事件**是当前状态，不是一次性脉冲。每帧按 `cue` 和 `amount` 绘制，不自设时钟，不追补错过的事件。召唤的起始拍如下，`amount = (tick − 起始拍) / (下一起始拍 − 起始拍)`。换脚时 `None` 为 0，`Ready` 固定为 1。
 

@@ -12,6 +12,7 @@ INPUTS = {
     'travel': ('vesper-yueyue',),
     'rest': ('vesper-yueyue', 'vesper-chair', 'vesper-sit'),
     'gesture': ('vesper-yueyue',),
+    'portrait': ('vesper-yueyue',),
     'check-desk': DESK,
     'desk': DESK,
 }
@@ -65,6 +66,12 @@ def render(part, out, reuse, reuse_sit, actor, mode, sample, *paths):
         clips, params, draw, layers = sprites(inputs, Path(out))
     elif part == 'gesture':
         clips, params, draw = desktop.gesture(inputs, Path(out))
+    elif part == 'portrait':
+        from vesper import portrait
+        clips, params, draw = portrait.sprites(inputs['vesper-yueyue'], Path(out))
+        if sample:
+            portrait.sample(Path(out), clips, params, draw, sample == 'control')
+            return
     else:
         clips, params, draw = desktop.travel(inputs, Path(out))
     if sample:
@@ -82,14 +89,19 @@ def main():
     parser = argparse.ArgumentParser(description='按基准哈希导出 Vesper 桌宠图层，不保存场景。')
     parser.add_argument('part', choices=INPUTS)
     parser.add_argument('--inputs', type=Path, default=LOCAL / 'input')
-    parser.add_argument('--profile', type=Path, help='使用已选的 4D 人物，必须全套重导')
+    parser.add_argument('--profile', type=Path, help='使用已选的 4D 人物，不混用旧版图层')
     parser.add_argument('--out', type=Path, help='local/output 下的新目录')
     parser.add_argument('--reuse', type=Path, help='同配方中断后，从原目录核验并复制完整姿态')
     parser.add_argument('--reuse-sit', type=Path, help='仅 rest：从完整起坐目录核验复用椅子和第 7–79 帧')
     parser.add_argument('--no-holds', action='store_true', help='保持段也逐张独立渲染，供 4D 对照')
     parser.add_argument('--sample-holds', action='store_true', help='仅导出保持段及其来源，不能打包或续算')
+    parser.add_argument('--sample-portrait', choices=('slots', 'control'), help='仅导出头部极姿的局部或整幅对照')
     parser.add_argument('--blender', default='blender')
     args = parser.parse_args()
+    if args.part == 'portrait' and (not args.profile or args.no_holds):
+        parser.error('portrait 只补拍 4D 正面局部，需要 --profile，不设保持段')
+    if args.sample_portrait and (args.part != 'portrait' or not args.out or args.reuse):
+        parser.error('--sample-portrait 需要 portrait 和独立 --out，不支持续算')
     if args.sample_holds and (args.part not in ('gesture', 'rest', 'desk') or not args.profile
                               or not args.out or args.reuse or args.reuse_sit):
         parser.error('--sample-holds 需要 4D gesture、rest 或 desk 及独立 --out，不支持续算')
@@ -127,7 +139,7 @@ def main():
             if not path.is_file() or path.is_symlink():
                 parser.error(f'复用顺裙需要常规文件：{path}')
     subprocess.run([*cmd, args.part, out, reuse or '', reuse_sit or '', actor, mode,
-                    'sample' if args.sample_holds else '', *inputs.values()], check=True)
+                    'sample' if args.sample_holds else args.sample_portrait or '', *inputs.values()], check=True)
     print(f'本地桌宠动作：{out}')
 
 

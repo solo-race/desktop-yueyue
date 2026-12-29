@@ -1,6 +1,30 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+// 旧帧还不知道新弹窗的位置。除了身体占位，还要检查尚未收回的尾尖和原地消散的桌椅。
+export function obstructed(frame, areas) {
+    if (frame.hidden || !areas.length)
+        return frame.hidden;
+    let {left, right, top, bottom} = frame.footprint;
+    const {tail, propExit} = frame.pose;
+    // 240 站高下心尖长 11.25，换脚时尾根还会侧移约 7 像素。模拟另留窗缘微动余量。
+    for (const key in tail) {
+        left = Math.min(left, tail[key].x - 22);
+        right = Math.max(right, tail[key].x + 22);
+    }
+    for (const r of areas) {
+        if (r.x < right && r.x + r.width > left && r.y < bottom && r.y + r.height > top)
+            return true;
+        if (propExit) {
+            const {x, y} = propExit.feet;
+            if (r.x < x + .76 * 240 && r.x + r.width > x - .4 * 240 &&
+                r.y < y && r.y + r.height > y - 264)
+                return true;
+        }
+    }
+    return false;
+}
+
 export class FramePipe {
     constructor(dllPath, onFrame, onError, {detectWork = false, memoryFile, prepare} = {}) {
         const argv = ['/usr/bin/dotnet', dllPath];
@@ -39,15 +63,29 @@ export class FramePipe {
 
     pause() {
         this._reset = true;
+        this._shown = null;
+        this._protected = [];
         this._pickStep = undefined;
         this._inputs = [];
         this.input('Cancel', 0, 0);
         this.input('Leave', 0, 0);
     }
 
-    tick(area) {
+    _cover() {
+        if (!this._shown)
+            return;
+        this._shown = null;
+        this._pickStep = undefined;
+        this._onFrame(null);
+    }
+
+    tick(area, scene, readCursor) {
         if (this._closing)
             return;
+        // 不等子进程或慢贴图。只撤画面和拾取，不重置时钟、不抛弃正在手中的松手。
+        this._protected = scene?.protectedAreas ?? [];
+        if (this._shown && obstructed(this._shown, this._protected))
+            this._cover();
         const now = GLib.get_monotonic_time();
         if (this._flight) {
             if (now - this._sentAt > 5_000_000)
@@ -63,14 +101,25 @@ export class FramePipe {
         for (const event of inputs)
             event.offsetUs = Math.max(0, event.offsetUs - start);
 
-        this._flight = this._exchange({elapsedUs: now - start, area, inputs})
+        if (readCursor)
+            scene = {...scene, cursor: readCursor()};
+        this._flight = this._exchange({elapsedUs: now - start, area, inputs, scene})
             .then(async frame => {
                 if (this._closing || this._reset)
                     return;
+                if (obstructed(frame, this._protected)) {
+                    this._cover();
+                    return;
+                }
                 // 素材读取也算在途，不能让后到的图覆盖新工作区或恢复后的第一帧。
                 const image = await this._prepare?.(frame);
                 if (!this._closing && !this._reset) {
+                    if (obstructed(frame, this._protected)) {
+                        this._cover();
+                        return;
+                    }
                     // 松手和再抓可能都在下一次回帧之前。按画面接住，保留实际按下时间。
+                    this._shown = frame;
                     this._pickStep = ['Held', 'Falling', 'Sliding'].includes(frame.activity)
                         ? frame.step : undefined;
                     this._onFrame(frame, image);

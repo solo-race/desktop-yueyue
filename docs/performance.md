@@ -1,6 +1,31 @@
 # Ubuntu 桌宠：同一批 4D 动作的资源对照
 
-这里比较的是 **854cbbef 的整幅映射**与**按需读块、局部写纹理**。两包只使用已选的同一批 7,776 张 PNG（860,912,095 B）；不拿重拍过的图来证明无损，也不把省下的字节算成少拍的姿态。另见 [Blender 保持段实拍](art/build.md#4d-保持段与逐张对照)和[阅读时分开表情、袖套与手书接触的小样](art/layers.md)。
+## 站姿头部与陪伴回放
+
+用原九组和同一份[站姿头部局部片](art/build.md#站姿头部局部片)构建 A、B，不重拍原动作。若已把正式 `portrait` 放在 `$s/portrait`，省略两条命令中的 `--portrait` 和路径。只对自己构建的可信扩展运行；目录需为新的私有输出。
+
+```bash
+set -euo pipefail
+s=local/output/runtime-20261226T142812Z/complete
+p=local/output/vesper-portrait
+A=local/output/companion-raw
+B=local/output/companion-compact
+python3 -B Desktop/package.py --sprites "$s" --portrait "$p" --out "$A" --raw --unpacked
+python3 -B Desktop/package.py --sprites "$s" --portrait "$p" --out "$B" --unpacked
+gjs -m Desktop/tests/atlas.js "$A" "$B"
+gjs -m Desktop/tests/trace.js "$B" > "$B.trace"
+gjs -m Desktop/tests/compare.js "$A" "$B" "$B.trace"
+python3 -B Desktop/tests/profile.py --verify "$A" "$B"
+python3 -B Desktop/tests/profile.py "$B" --scenes social --paced
+```
+
+- 全部 7,812 个图层的解码值一致；两套 `sprites/` 文件总长分别为 2,262,915,075 和 822,263,566 B，后者共 660 个动作块。36 张头部片原始 RGBA 为 7,188,480 B，复用稀疏差分格式，独立的 5 块共 3,050,292 B。这个数不含清单与正面底图留边，也不是 ZIP 增量。
+- 正面站定时，先复用原眼片，再以头部片直接替换 208 × 240 的区域。两片大小不同，从头部回到眼片必须先还原整个大区域，不能只缩小更新框。换手势不改变鞋底、尾根或手书接触。全身反应、走路和坐姿不套这批头部片。
+- 默认路线新增 `social` 的 1,617 帧，取[合成互动](../Desktop/tests/visits.js)中可见的偶数步，不把隐藏当作廉价渲染帧。全路线 8,984 帧，站高 240、480 下原始和压缩包合成相同；另在站高 240 下逐行取 alpha 大于 16/255 的左右边沿检查避让范围。隔离 Mutter 原生纹理验证含 65 次局部头部写入、5 次大区域恢复及 73 次读回对照。它和[隔离 Shell](ubuntu.md#隔离-shell-验证)分别验证绘制正确性与窗口、事件派发，都不代表物理屏幕的显示时延。
+
+## 历史基线：原九组
+
+下文保留 **854cbbef 的整幅映射**与 **ef66faf1 的按需读块、局部写纹理**对照。两包只使用已选的同一批 7,776 张 PNG（860,912,095 B）；不拿重拍过的图来证明无损，也不把省下的字节算成少拍的姿态。另见 [Blender 保持段实拍](art/build.md#4d-保持段与逐张对照)和[阅读时分开表情、袖套与手书接触的小样](art/layers.md)。
 
 **选择新版的理由**：整包 ZIP 缩小 34.58%，混合路线热测的渲染进程 RSS 峰值降 71.63%，写入纹理的数据少 26.39%。[两种站高的原图回放](#动作与画面复核)逐像素一致。主要节省的是可回收文件页，不是私有堆。频繁换姿时匿名峰值反增约 31 MiB，CPU 开销略高，启动和较慢的帧也不一定更快。以下是软件离屏实测，不代表 GNOME 会话的最终显示延迟。
 
@@ -8,7 +33,7 @@
 
 Ubuntu 26.04.1 amd64、i7-7700K、约 30 GiB 内存、本地 ext4、.NET SDK 10.0.116、GJS 1.88、Mutter 50.1。除[打包依赖](ubuntu.md#从本地模型到扩展)外，统计重复需要 NumPy，原生离屏测量需要本机 Mutter 18、GNOME Shell 的 St 库和软件 EGL。只对自己构建的可信目录运行，会执行其中的 JS 和模拟程序。使用新的私有目录，不安装、不接入桌面、不修改原片。
 
-日常比较可分别以 `--raw --unpacked` 和 `--unpacked` 打包得到 A、B。要精确复核旧版脚本和 ZIP，以下从仓库根读取基线归档，不切分支。两边 C# 相同，A 的归档打包器只将路径指向同一私有输出根和同一组编译文件，避免不同目录构建的程序集标识成为变量。
+以下历史命令仅适用于 **ef66faf1 的独立仓库副本**，不是当前十组的构建方法。从该副本根读取旧版归档，不切分支。两边 C# 相同，A 的归档打包器只将路径指向同一私有输出根和同一组编译文件，避免不同目录构建的程序集标识成为变量。
 
 ```bash
 set -euo pipefail

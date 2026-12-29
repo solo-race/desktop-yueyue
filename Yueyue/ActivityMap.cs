@@ -35,6 +35,43 @@ public sealed class ActivityMap
 
     private readonly Box[] cells;
 
+    // 真桌面仍在底边走，不能因为多了一个菜单就切换到二维地图的拖放物理。
+    // 底边被完全挡住是正常情况，和显式创建一张无效的活动地图不同。
+    private ActivityMap(Workspace bounds, float size, List<Box> bands)
+    {
+        Bounds = bounds;
+        Size = size;
+        cells = bands.ToArray();
+        Spots = [];
+    }
+
+    internal static ActivityMap? Floor(Workspace bounds, float size, ReadOnlySpan<Workspace> obstacles,
+        float clearance)
+    {
+        float edge = Math.Min(.24f * size, bounds.Width / 2);
+        float floor = bounds.Floor;
+        List<Box> bands = [new(new(bounds.Left + edge, floor), new(bounds.Left + (bounds.Width - edge), floor))];
+        foreach (var obstacle in obstacles)
+        {
+            if (obstacle.Top >= floor || obstacle.Floor <= floor - 1.1f * size) continue;
+            Box blocked = new(new(obstacle.Left - clearance, obstacle.Top),
+                new(obstacle.Left + obstacle.Width + clearance, obstacle.Floor + 1.1f * size));
+            List<Box> next = [];
+            foreach (var band in bands) band.Subtract(blocked, next);
+            if (next.Count == 0) return null;
+            bands = next;
+        }
+        return new(bounds, size, bands);
+    }
+
+    // 底边上同一条带就是完整的可达域，无须再建二维的拐点图。
+    internal (float Left, float Right)? LaneAt(Vector2 point)
+    {
+        foreach (var cell in cells)
+            if (cell.Has(point)) return (cell.Min.X, cell.Max.X);
+        return null;
+    }
+
     public ActivityMap(Workspace bounds, float size, IEnumerable<Workspace> areas,
         IEnumerable<Workspace> obstacles, IEnumerable<Vector2> spots)
     {

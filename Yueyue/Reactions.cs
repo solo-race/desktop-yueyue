@@ -49,7 +49,7 @@ public sealed partial class Simulation
 
     private void ReactToTap(float x)
     {
-        if (step < quietUntil || unfold != default || Interrupted) return;
+        if (step < quietUntil || unfold != default && !LoweringHand || Interrupted) return;
         recentTaps = step - lastTap <= Hz ? recentTaps + 1 : 1;
         lastTap = step;
         if (Warning)
@@ -62,7 +62,11 @@ public sealed partial class Simulation
             }
             return;
         }
-        if (recentTaps < 2) return;
+        if (recentTaps == 1)
+        {
+            Acknowledge(x);
+            return;
+        }
         if (recentTaps == 2)
         {
             displeasure = MathF.Max(displeasure, .16f);
@@ -91,6 +95,7 @@ public sealed partial class Simulation
 
     private void TryPause()
     {
+        if (LoweringHand) return;
         var hand = SampleDesk(activity, age);
         // 仍走原来的相位，最长等一键。翻页在夹角、过脊、落页各留可负重的停点。
         if (reaction.Kind == Bookmark && hand.Motion is DeskMotion.TurnPage or DeskMotion.CloseBook &&

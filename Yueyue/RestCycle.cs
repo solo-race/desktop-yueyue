@@ -46,11 +46,24 @@ public sealed partial class Simulation
         double minutes = night < .1 ? 15 + 18 * need
             : 60 * Math.Clamp(7 - Math.IEEERemainder(hour, 24) + .8 * need, 2, 8.5);
         sleepTicks = (int)Math.Round(minutes * Minute);
+        if (!StartSeat(Intent.Sleep, Reason.Sleepy))
+        {
+            sleepTicks = 0;
+            return false;
+        }
         awakeTicks = routineTicks = deskTicks = freeTicks = 0;
         routine = Intent.Idle;
-        stillPoint = null;
-        StartSeat(Intent.Sleep, Reason.Sleepy);
+        ForgetPointer();
         return true;
+    }
+
+    // 入睡计划已占用睡眠存档，但新遮挡可能截断就寝的路或召椅。
+    // 换地方不算醒来；真正被叫醒时 Wake 另行重置清醒时间。
+    private void CancelBedtime()
+    {
+        if (plan.Intent != Intent.Sleep) return;
+        awakeTicks = MinAwake;
+        sleepTicks = 0;
     }
 
     // 在线逐拍和离线一次结算共用恢复率，不把睡眠记入阅读、工作或散步。

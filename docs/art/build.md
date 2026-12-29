@@ -78,6 +78,8 @@ python3 art/blender/build.py vesper-sit
 
 [桌面版](../ubuntu.md)需要**同一个[已选 4D](profile.md)原件**、顺裙落座和八件道具，见[索引](index.yaml)的 `desktop_sprites.inputs`。下面的 `src` 指向该原件；若已有同一文件的私有副本，可改为 `local/input/vesper-4d.blend`。其余九个输入按 `键.blend` 放入 `local/input/`。不要求原始人物、三个静态试姿、参考模型或审片视频。不要拿新存盘的复建模型代替指定哈希。
 
+**已有完整九组的情况**：保留原目录。只需指定 `src` 和 `blender`，跳到[站姿头部局部片](#站姿头部局部片)，不用生成反应模型、重渲身体或接触片。
+
 **先查接触，再审片。** 在仓库根用同一个 Bash 会话；`out` 必须是新目录，不在输入目录内。若从 PATH 启动，改用 `blender=blender`。
 
 ```sh
@@ -102,7 +104,7 @@ python3 art/blender/build.py vesper-reactions --input "vesper-4d=$src" --out "$o
 普通姿态直接用 `--profile` 指向 4D。反应使用同一原件 `--source` 和刚才生成并重开的 `--model` **目录**，其中 `Vesper-Reactions.blend` 保留中性待机、六组表情和特殊眼部控制。五组反应必须共用这一个文件，不能各自重建后拼接。两种导出器都支持 `--inputs 目录` 指定道具等输入。
 
 ```sh
-for part in travel rest gesture desk; do
+for part in travel rest gesture desk portrait; do
   python3 art/blender/vesper_sprites.py "$part" --profile "$src" \
     --blender "$blender" --out "$out/layers/$part"
 done
@@ -121,6 +123,32 @@ python3 art/blender/reaction_sprites.py read --source "$src" --model "$out/model
 ```
 
 **中断后**，对中断的那一组沿用原参数，另加 `--reuse 原组目录`，把 `--out` 换成另一套新目录下的同名组。两种导出器都按 `progress.jsonl` 核验并复制已完成的姿态；组别、输入、Blender 构建、`art/blender/` 下全部 Python 源码以及反应组的模型哈希都须一致。椅子和桌具底图会重绘。其他已完成且匹配的组可原样复制到新父目录。校验失败就停止，不在原目录续写或修改校验记录。旧人物的像素不能混用；[普通导出器](../../art/blender/vesper_sprites.py)不带 `--profile` 的历史导出及 `rest --reuse-sit` 仅用于复核旧版。
+
+### 站姿头部局部片
+
+站姿不能借用坐着翻页时的微笑和敲键结束时的点头。[局部导出器](../../art/blender/vesper/portrait.py)只取已选 4D 正面 `Front` 的原机位与脚印。左右歪头、抬头各 6 姿，加各自峰值的半闭和闭眼；点头 8 姿自带闭眼；眼笑 4 姿在原有眨眼全闭后逐渐启用 `Happy` 的局部控制。不保存场景，不另出腿、眼片或手书接触片。举手致意直接取换脚与举指身体片，不补拍。
+
+已有原九组时，先检查极姿，再输出正式的 36 张。不重用已存在的输出目录。上节全套导出过 `portrait` 的不必再拍；可用下列 `control` 和最后一条命令核对 `"$out/layers/portrait"`。
+
+```bash
+set -e
+reference=local/output/runtime-20261226T142812Z/complete
+proof=local/output/portrait-proof
+portrait=local/output/vesper-portrait
+test ! -e "$proof"
+test ! -e "$portrait"
+for mode in slots control; do
+  python3 art/blender/vesper_sprites.py portrait --profile "$src" --blender "$blender" \
+    --out "$proof/$mode" --sample-portrait "$mode"
+done
+gjs -m Desktop/tests/portraits.js "$reference" "$proof/slots" "$proof/control"
+python3 art/blender/vesper_sprites.py portrait --profile "$src" --blender "$blender" --out "$portrait"
+gjs -m Desktop/tests/portraits.js "$reference" "$portrait" "$proof/control"
+```
+
+五张 `slots` 是局部试拍，五张 `control` 是相同极姿的独立全身对照，两者只有 `samples.json`，不可打包。逐姿检查原颈缝（0.001 mm）、姿态和活动顶点前后投影。原图 (80, 0) 起 272 × 288 留降噪余量，取 (112, 0) 起 208 × 240；角、鬓发、颈部和透出的背景一起替换，活动顶点须留 4 px。[对照脚本](../../Desktop/tests/portraits.js)还核对每张片在内缩 3 px 范围外的 alpha 与原站姿相同，五种极姿的合成与独立对照轮廓一致，复用的下半身与原站姿逐通道一致。
+
+Blender 5.3.1 CPU 实拍正式局部 36 次，127.87 秒，PNG 共 3,336,276 B，不含试拍与对照。GDK/Cairo 预乘 8 位通道在站高 240 / 480 的头部区域最大差 3 / 5，整身最大差 6 / 13。480 下右歪、抬头各有一个**鞋面**像素比独立重拍差 13；保持原鞋，不把重新打光的差异算作压缩损失。原图、局部复用与[打包解码对照](../performance.md#站姿头部与陪伴回放)是三种不同检查。
 
 ### 4D 保持段与逐张对照
 
@@ -187,7 +215,7 @@ gjs -m Desktop/tests/holds.js --samples "$reference" "$proof/held" "$proof/full"
 
 ### 打包与对位
 
-[打包](../../Desktop/package.py)时用 `--sprites "$out/layers"` 指向九组的共同父目录；每组都须有最终的 `motion.json`、`progress.jsonl` 及对应图像，不用符号链接。核对清单基准、五组反应共享的 `rig`、坐标及逐图校验记录；默认按块读身体和眼片，只映射家具与接触片；给打包命令加 `--raw` 则回到整套普通与反应两份像素映射。两者都不加载 Blender 模型。
+[打包](../../Desktop/package.py)时用 `--sprites "$out/layers"` 指向十组的共同父目录；独立补拍时改用 `--sprites "$reference" --portrait "$portrait"`。每组都须有最终的 `motion.json`、`progress.jsonl` 及对应图像，不用符号链接。核对清单基准、五组反应共享的 `rig`、坐标及逐图校验记录；默认按块读身体、眼片和站姿头部，只映射家具与接触片；给打包命令加 `--raw` 则回到整套普通与反应两份像素映射。两者都不加载 Blender 模型。
 
 全身图和椅子均为 432 × 576 RGBA，落脚锚点为 (216, 562)，保持步幅不变并给角尖留空。874 个普通姿态各有四张 128 × 80 眼部裁片。反应全身图逐张检查透明边缘和大小（小于 1 MiB），自带随头转动的眼神和眼睑，不能再盖普通眼片。起坐期间固定 30° 斜侧机位与 4° 俯角；身体、椅子、尾根和鼠标区域共用这一坐标系。尾巴依旧实时绘制。只在本机使用透明图和导出记录，不保存对输入场景的改动。
 

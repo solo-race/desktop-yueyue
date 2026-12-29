@@ -167,6 +167,20 @@ function checkReactions({clips, poses}) {
     const release = track('Release', 12);
     if (release[0] !== limp[22] || release.at(-1) !== tug[0])
         throw new Error('松手与脱力或站姿接缝不符');
+    // 末尾只存正面从角尖到肩膀的替换片，不是可独立播放的全身反应。
+    for (const name of ['TiltLeft', 'TiltRight', 'RaiseChin', 'Bow', 'EyeSmile']) {
+        const ids = clips[name];
+        if (!Array.isArray(ids) || ids.length !== (name === 'EyeSmile' ? 4 : 8))
+            throw new Error(`头部动作长度不符：${name}`);
+        count++;
+        for (const id of ids) {
+            const p = poses[id];
+            if (id !== next++ || !p || p.eye !== undefined || p.contact !== undefined ||
+                p.crop.length !== 4 || [112, 0, 208, 240].some((n, i) => p.crop[i] !== n) ||
+                !p.boxes.length || !p.boxes.every(box => inside(box, p.crop)))
+                throw new Error(`头部动作裁幅或拾取带不符：${name}/${id}`);
+        }
+    }
     if (Object.keys(clips).length !== count || !Array.isArray(poses) || poses.length !== next)
         throw new Error('反应片段或姿态数不符');
 }
@@ -250,13 +264,29 @@ export class Atlas {
         this.clips = clips;
         this.poses = poses;
         this.reactions = new Reactions(directory, reactions, !!blocks);
+        const head = reactions.poses[reactions.clips.TiltLeft[0]];
+        const front = poses[clips.Front[0]];
+        if (!inside(head.crop, front.crop) || !inside([...front.eye, 128, 80], head.crop))
+            throw new Error('头部动作与正面、眼片裁幅不符');
         if (blocks) {
             this.blocks = new Blocks(directory, blocks, [...poses, ...reactions.poses], EYES.length);
             this.reactions.blocks = this.blocks;
         }
     }
 
-    frame(index, face) {
+    // 正面底图与头部分属两块。冷跳转也先留住底图，再换到局部块；
+    // 后续每次歪头和回正都复用它，不在 Shell 主线程同步读另一块。
+    async ready(pose, portrait) {
+        if (this.poses[this._lastIndex] !== pose) {
+            if (!await this.blocks.load(pose))
+                return false;
+            if (portrait !== null)
+                this.frame(this.clips.Front[0], '');
+        }
+        return portrait === null || this.blocks.load(this.reactions.poses[portrait]);
+    }
+
+    frame(index, face, portrait = null) {
         const pose = this.poses[index];
         const {offset, crop: [x, y, w, h], eye: [ex, ey]} = pose;
         const size = w * h * 4;
@@ -268,17 +298,24 @@ export class Atlas {
             this._lastIndex = index;
             this._lastFace = null;
         }
-        if (face !== this._lastFace) {
-            const {pixels, rect, eyes} = this._body;
+        const key = portrait ?? face;
+        if (key !== this._lastFace) {
+            const {pixels, eyes} = this._body;
+            let rect = this._body.rect;
             let patch;
-            if (face) {
+            if (portrait !== null) {
+                const [u, v, width, height] = this.reactions.poses[portrait].crop;
+                rect = [u - x, v - y, width, height];
+                const tile = this.reactions.image(portrait);
+                patch = this.blocks ? tile : tile.get_data();
+            } else if (face) {
                 const n = EYES.indexOf(face);
                 const len = rect[2] * rect[3] * 4;
                 patch = eyes ? eyes.subarray(n * len, (n + 1) * len)
                     : GLib.Bytes.new_from_bytes(this._bytes, offset + size + n * PATCH, PATCH).get_data();
             }
             this._frame = new Surface(pixels, w, rect, patch);
-            this._lastFace = face;
+            this._lastFace = key;
         }
         return this._frame;
     }
@@ -301,6 +338,13 @@ export class Surface {
         this.stride = stride;
         this.rect = rect;
         this.patch = patch;
+    }
+
+    // 眼片包含在头片内。歪头后交还给眼片的那一拍要连旧发梢、角尖一起还原。
+    update(previous) {
+        if (this.base !== previous?.base)
+            return null;
+        return inside(previous.rect, this.rect) ? this : new Surface(this.pixels, this.stride, previous.rect);
     }
 
     // 换回平视时也必须写回整个并集，不能只清除上一张的不透明像素。

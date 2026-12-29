@@ -30,7 +30,7 @@ public enum Reason
 {
     Start, Pause, Curious, Wander, Tired, Rest, Rested, Arrived, Resume,
     Relocated, PassedTarget, WorkspaceChanged, Upset, Released,
-    FreeTime, Bored, WorkHint, MovementBreak, ResumeDesk, Refreshed, Sleepy, Woken
+    FreeTime, Bored, WorkHint, MovementBreak, ResumeDesk, Refreshed, Sleepy, Woken, Greeting, MakeRoom
 }
 public readonly record struct Plan(Intent Intent, Reason Reason, float? TargetX = null);
 
@@ -46,6 +46,13 @@ public enum Contact { None, Left, Right, Both }
 public enum ReactionKind { None, Smile, Nod, Fold, LookBack, Bookmark, HandsOff, Struggle, Limp }
 public readonly record struct Reaction(ReactionKind Kind, int Tick, int Side = 0, int Shake = 0,
     float Effort = 0, Vector2 Sway = default, float Trail = 0);
+
+// 目光和轻回应与身体动作并行；只有主动致意 Greet 在单独的张望时间借用空闲的手。
+public enum SocialKind { None, Approach, Watch, Acknowledge, Nod, EyeSmile, Invite, Greet }
+public readonly record struct Social(SocialKind Kind, int Tick);
+// 正面站姿的局部动作。Amount 为离开中立姿态的程度，收势时递减到零。
+public enum HeadCue { None, TiltLeft, TiltRight, RaiseChin, Bow, EyeSmile }
+public readonly record struct HeadGesture(HeadCue Cue, float Amount);
 
 // Direction 为这次出行的屏幕方向；收步和转回正面时不翻转。Stride 两步一圈。
 public enum TravelClip { Front, TurnOut, Lift, Stride, PlantLeft, PlantRight, TurnIn }
@@ -86,9 +93,13 @@ public readonly record struct Tail(
 // 眼神和头部朝向是屏幕空间偏移（各轴 -1..1）。Blink 是闭合量，Sit 是屈身量（0..1）。
 public readonly record struct Pose(Expression Expression, bool Attentive, Vector2 Eyes,
     Vector2 Head, float Blink, Tail Tail, Travel Travel, float Sit, Rest Rest, Unfold Unfold,
-    Desk Desk, DeskExit? DeskExit, Reaction Reaction, GripExit? GripExit, PropExit? PropExit);
+    Desk Desk, DeskExit? DeskExit, Reaction Reaction, GripExit? GripExit, PropExit? PropExit,
+    Social Social, HeadGesture Gesture);
+
+// 当前身体和随身桌椅占用的绝对边界。悬空时脚尖可能低于锚点，尾巴、已脱离的道具另算。
+public readonly record struct Footprint(float Left, float Top, float Right, float Bottom);
 
 // Progress 在 Stride 时为步态周期，限时动作时为完成度。Plan 是自主意图，手中及落地前暂停执行。
 public readonly record struct Frame(long Step, Vector2 Feet, Vector2 Velocity, int Facing,
     Activity Activity, float Progress, bool Grounded, Contact Contact, Plan Plan,
-    float Fatigue, float Displeasure, Interactions Interactions, Pose Pose);
+    float Fatigue, float Displeasure, Interactions Interactions, Pose Pose, Footprint Footprint, bool Hidden);

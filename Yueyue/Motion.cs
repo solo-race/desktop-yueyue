@@ -29,6 +29,7 @@ public sealed partial class Simulation
             // 两帧之间可能已飞出原命中区。只接住画面里的身体，不把这段飞行算作手速。
             var anchor = Interrupted && map is null && input.CatchFeet is { } shown ? Constrain(shown) : feet;
             if (!HitTest(input.Position, anchor)) return;
+            ForgetPointer();
             feet = anchor;
             drag = new Drag
             {
@@ -140,6 +141,7 @@ public sealed partial class Simulation
 
     private void Release(Input input)
     {
+        nextInvitation = Math.Max(nextInvitation, step + 4 * Minute);
         // Up 自己也可能是猛拽或甩出。先记住此刻真正显示的身体；前两拍仍是普通站姿。
         if (drag.Rough && unfold == default && gripExit == null && age - drag.RoughAt >= 2)
             gripExit = new(DragReaction, 0);

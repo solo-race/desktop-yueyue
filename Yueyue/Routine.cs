@@ -30,6 +30,7 @@ public sealed partial class Simulation
         if (routineRandom is null) throw new InvalidOperationException("请在构造时提供当地时刻。");
         startTime = localTime.Add(-Elapsed);
         ResumeAfterGap(gap);
+        CheckCover();
     }
 
     // 计划在抬头、转身、被拎起时可能不变。练习和互动都按当时真正做的事归因。

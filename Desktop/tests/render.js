@@ -4,6 +4,7 @@ import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {Renderer, WIDTH, HEIGHT, paintTail, paintBehind, paintBody, paintPet, replay, rgbaBytes} from './studio.js';
+import {visit} from './visits.js';
 
 const [root, previews] = ARGV;
 const renderer = new Renderer(`${root}/sprites`);
@@ -584,3 +585,71 @@ for (const pattern of [[33333, 33333, 33334], [250000, 38741, 103059]]) {
 print(`${count} renders, ${seen.size} poses, minimum pick alpha ${minAlpha}/255, ${locks} locks, max drift ${drift.toFixed(6)} px`);
 print(`Summon: ${[...cues.keys()].join(' → ')}, ${interrupted.length} hold / release / cancel cases`);
 print(`Sit: ${down.size} down / ${up.size} up, largest eye/shoulder/tail step ${restShift.toFixed(3)} source px`);
+
+// 跨过原有眨眼节拍，连同转头时的半闭、全闭以及回正一起验，不给回帧补表情。
+const portraits = new Set();
+const lower = rgbaBytes(renderer.atlas.image(0, '')).slice(240 * renderer.atlas.poses[0].crop[2] * 4);
+for (const name of ['approach', 'left', 'above', 'taps']) {
+    const seq = visit(root, name);
+    if (name === 'approach') {
+        const noticed = seq.findIndex(s => s.frame.pose.attentive);
+        const tilt = seq.findIndex(s => s.frame.pose.gesture.cue === 'TiltRight');
+        require(noticed > 66 && noticed < 124 && tilt > 124 &&
+            renderer.prepare(seq[noticed + 4].frame).face === 'right', '掠过、靠近和停稳后的眼神顺序错误');
+    }
+    for (const {frame} of seq) {
+        const image = renderer.prepare(frame);
+        if (image.portrait === null || portraits.has(image.portrait))
+            continue;
+        const track = renderer.atlas.reactions.clips[frame.pose.gesture.cue];
+        require(image.index === 0 && !image.face && track.includes(image.portrait) &&
+            !image.chair && !image.desk && !image.spell, '头片叠眼、串姿态或带出了道具');
+        const pixels = rgbaBytes(image.pixels);
+        require(GLib.Bytes.new(lower).equal(pixels.subarray(pixels.length - lower.length)), '点头时下身也在变化');
+        for (const scale of [1, 2])
+            verify(frame, image, scale, `head-${image.portrait}`);
+        portraits.add(image.portrait);
+    }
+}
+require(portraits.size === 36, `只覆盖了 ${portraits.size} 个局部姿态`);
+
+for (const name of ['walk', 'page', 'typing']) {
+    const seq = visit(root, name);
+    const replies = seq.filter(({frame}) => frame.pose.social.kind === 'Acknowledge');
+    require(replies.length === 28 && replies.every(({frame}) => {
+        const image = renderer.prepare(frame);
+        return image.portrait === null && frame.activity === seq[0].frame.activity &&
+            (name === 'walk' ? frame.pose.travel.clip === 'Stride' : !!image.desk.patch);
+    }) && renderer.prepare(replies[12].frame).face === 'blink' && !seq.at(-1).frame.pose.attentive,
+    `忙时没有短暂回应并继续原动作：${name}`);
+}
+const greeting = visit(root, 'greeting').filter(s => s.frame.pose.social.kind === 'Greet');
+require(greeting.length === 180 && greeting.some(s => s.frame.pose.rest.frame === 19) &&
+    greeting.every(({frame}) => {
+        const image = renderer.prepare(frame);
+        const {clip, frame: n} = frame.pose.rest;
+        return frame.feet.x === greeting[0].frame.feet.x && !image.chair && !image.desk && !image.spell &&
+            image.index === (clip === 'None' ? 0 : renderer.atlas.clips[clip][n]);
+    }), '招呼时跟随、串片或误施法');
+
+for (const name of ['focus', 'busy', 'reserve', 'menu', 'blocked']) {
+    const seq = visit(root, name);
+    const first = seq[0].frame, last = seq.at(-1).frame;
+    const hide = seq.findIndex(s => !s.visible);
+    if (name === 'blocked' || name === 'menu') {
+        const short = name === 'menu';
+        const end = seq.findIndex((s, i) => i > hide && s.visible);
+        require(hide === (short ? 54 : 60) && end === (short ? 149 : 333) &&
+            seq.slice(end).every(s => s.visible) && (short
+                ? last.activity === 'Reading' && last.pose.rest.tick - first.pose.rest.tick === seq.length - 1 - (end - hide)
+                : !renderer.prepare(last).chair), '短菜单拆桌、遮挡闪烁或恢复错误');
+    } else {
+        const exits = seq.filter(s => s.frame.pose.propExit?.elapsed === 1);
+        require(hide < 0 && last.feet.x < first.feet.x && exits.length === (name === 'busy' ? 1 : 0) &&
+            seq.every(s => !s.frame.pose.attentive) && (name === 'reserve'
+                ? renderer.prepare(last).desk?.item === 'Book' && last.footprint.right <= seq.at(-1).scene.protectedAreas[0].x
+                : seq.filter(s => s.frame.pose.travel.clip === 'TurnOut' && !s.frame.progress).length === 1),
+        `操作期间未平稳退让：${name}`);
+    }
+}
+print(`日常：${portraits.size} 局部姿态，最小拾取 alpha ${minAlpha}，轻点、主动举手、忙碌、闪切、预留桌位与显隐通过`);

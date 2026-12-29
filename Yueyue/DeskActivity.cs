@@ -36,8 +36,9 @@ public sealed partial class Simulation
         plan = new(plan.Intent, Reason.MovementBreak);
         // 优先走一小程；窄处也只走完整的半周期，不挪脚凑终点。
         float half = StrideLength / 2 * Size;
-        int left = (int)MathF.Min(8, (feet.X - MinX) / half);
-        int right = (int)MathF.Min(8, (MaxX - feet.X) / half);
+        var (minX, maxX) = WalkingRoom;
+        int left = (int)MathF.Min(8, (feet.X - minX) / half);
+        int right = (int)MathF.Min(8, (maxX - feet.X) / half);
         int min = Math.Min(3, Math.Max(left, right));
         if (min > 0)
         {
@@ -45,7 +46,7 @@ public sealed partial class Simulation
             int sign = goLeft ? -1 : 1;
             int steps = deskRandom.Next(min, (goLeft ? left : right) + 1);
             float target = feet.X + sign * steps * half;
-            if (CanStep(sign) && target >= MinX && target <= MaxX)
+            if (CanStep(sign) && target >= minX && target <= maxX)
             {
                 direction = sign;
                 plan = plan with { TargetX = target };

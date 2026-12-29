@@ -9,9 +9,9 @@ export const {Renderer, WIDTH, HEIGHT, paintTail, paintBehind, paintFront} = ren
 
 export const rgbaBytes = pixels => pixels instanceof Uint8Array ? pixels : pixels.get_data();
 
-export function replay(root, area, ticks, workHint) {
-    const lines = ticks.map(([elapsedUs, kind, x, y]) => JSON.stringify({
-        elapsedUs, area, workHint, inputs: kind ? [{offsetUs: elapsedUs, kind, x, y}] : [],
+export function replay(root, area, ticks, workHint, skip = 0) {
+    const lines = ticks.map(([elapsedUs, kind, x, y, scene]) => JSON.stringify({
+        elapsedUs, area, workHint, scene, inputs: kind ? [{offsetUs: elapsedUs, kind, x, y}] : [],
     }));
     const child = Gio.Subprocess.new(['/usr/bin/dotnet', `${root}/bin/Desktop.dll`],
         Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE);
@@ -19,7 +19,7 @@ export function replay(root, area, ticks, workHint) {
     const frames = output.trimEnd().split('\n');
     if (!child.get_successful() || frames.length !== lines.length)
         throw new Error('桌面模拟回放失败');
-    return frames.map(line => JSON.parse(line));
+    return frames.slice(skip).map(line => JSON.parse(line));
 }
 
 // 两条真实自主行程。以开始读写为第 0 拍，镜头外的时间也必须经模拟推进。

@@ -53,6 +53,20 @@ function expression({blink, eyes, attentive}) {
     return eyes.x < -threshold ? 'left' : eyes.x > threshold ? 'right' : '';
 }
 
+function headSample(clips, {gesture: {cue, amount}, blink}) {
+    if (cue === 'None')
+        return null;
+    const track = clips[cue];
+    // 点头和眼笑自带眼睑。抬头、歪头到位后另有半闭和全闭两张，
+    // 不把正面眼片贴在转过的脸上。零幅度仍用原站姿的普通眼片。
+    const observe = cue !== 'Bow' && cue !== 'EyeSmile';
+    const peak = track.length - (observe ? 2 : 0);
+    let n = Math.round(amount * peak);
+    if (observe && n === peak)
+        n += blink >= .8 ? 2 : blink >= .3 ? 1 : 0;
+    return n ? track[n - 1] : null;
+}
+
 function suspended(clips, {tick, effort, sway, trail}, elapsed = 0) {
     const f = Math.floor(tick / 2);
     const roll = -7 * Math.PI / 180 * sway.x;
@@ -190,16 +204,17 @@ export class Renderer {
             : gesture === null ? sample(layer, body, grip?.travel ?? travel) : [gesture, 0];
         const index = reacting ? this.atlas.poses.length + id : id;
         const pose = layer.poses[id];
-        const face = reacting ? '' : expression(frame.pose);
+        const portrait = index === this.atlas.clips.Front[0] ? headSample(this.atlas.reactions.clips, frame.pose) : null;
+        const face = reacting || portrait !== null ? '' : expression(frame.pose);
         // 读书与点头沿用当拍的指腹遮挡；只有撤手扶桌改用新手势的接触裁片。
         const patch = reacting && reacting.kind !== 'HandsOff' && gesture !== null
             ? this.atlas.poses[gesture].patch : pose.patch;
-        return {body, grip, reacting, id, correction, angle, index, pose, face, patch};
+        return {body, grip, reacting, id, correction, angle, index, pose, face, portrait, patch};
     }
 
     async prepareAsync(frame) {
         const selected = this._select(frame);
-        if (this.atlas.blocks && !await this.atlas.blocks.load(selected.pose))
+        if (this.atlas.blocks && !await this.atlas.ready(selected.pose, selected.portrait))
             return null;
         return this.prepare(frame, selected);
     }
@@ -210,7 +225,7 @@ export class Renderer {
 
     prepare(frame, selected = this._select(frame)) {
         const {propExit, gripExit, deskExit} = frame.pose;
-        const {body, grip, reacting, id, correction, index, pose, face, patch} = selected;
+        const {body, grip, reacting, id, correction, index, pose, face, portrait, patch} = selected;
         const left = Math.round(frame.feet.x) - FOOT_X;
         const top = Math.round(frame.feet.y) - FOOT_Y;
         const fx = frame.feet.x - left;
@@ -254,7 +269,9 @@ export class Renderer {
         this._desk = desk;
 
         const boxes = [];
-        for (const [u, v, w, h] of pose.boxes) {
+        const head = portrait === null ? null : this.atlas.reactions.poses[portrait];
+        const bands = head ? [...head.boxes, ...pose.boxes.filter(([, y]) => y >= head.crop[3])] : pose.boxes;
+        for (const [u, v, w, h] of bands) {
             // 身体中间的拾取带（原图 x=152–280）避开了右侧屏幕。
             // 桌沿和物品从 y=348 起，接触裁片从 304 起。保留头、上身和腰心。
             if (desk?.layer && v + h > (desk.patch ? 300 : 340))
@@ -283,10 +300,10 @@ export class Renderer {
         const rootShift = body.clip === 'None' && !angle ? 0 : x(tx, ty) - fx;
         const rootY = y(tx, ty) - tail.root.y;
         const tailY = Math.min(rootY, fy - 13 - tail.heart.y);
-        const bodyFrame = reacting ? null : this.atlas.frame(id, face);
+        const bodyFrame = reacting ? null : this.atlas.frame(id, face, portrait);
         const pixels = reacting ? this.atlas.reaction(id) : null;
         return {
-            index, face, angle, left, top, boxes, chair, spell, desk,
+            index, face, portrait, angle, left, top, boxes, chair, spell, desk,
             remains: propExit && remains(this.atlas, propExit),
             x: x(u, v), y: y(u, v), width, height, sx: PX, sy,
             surface: this.atlas.blocks ? bodyFrame : null, reuse: !!this.atlas.blocks,

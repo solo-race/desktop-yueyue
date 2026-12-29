@@ -6,12 +6,12 @@ import GLib from 'gi://GLib';
 import {Atlas, EYES, PLATES, DESK_CROP} from './gnome/atlas.js';
 import {aligned, BLOCK_SIZE} from './gnome/blocks.js';
 
-const [source, destination, mode] = ARGV;
+const [source, destination, portrait, mode] = ARGV;
 if (mode !== undefined && mode !== '--raw')
     throw new Error('未知图集格式');
 
-function png(name, width, height) {
-    const surface = Cairo.ImageSurface.createFromPNG(`${source}/${name}.png`);
+function png(name, width, height, folder = source) {
+    const surface = Cairo.ImageSurface.createFromPNG(`${folder}/${name}.png`);
     if (surface.getWidth() !== width || surface.getHeight() !== height ||
         surface.getFormat() !== Cairo.Format.ARGB32)
         throw new Error(`尺寸或透明通道不符：${name}.png`);
@@ -47,6 +47,9 @@ function layer(name, eye, plate = false) {
     }
     if (left < 1 || top < 1 || right >= width || bottom >= height)
         throw new Error(`图层超出画布：${name}`);
+    // 正面上方多留到画布顶端；替换头部时不改变身体或鞋底的坐标。
+    if (name === 'travel/0')
+        top = 1;
     let crop = [left - 1, top - 1, right - left + 2, bottom - top + 2];
     if (plate) {
         // 三种桌具必须逐像素对齐。640² 扩幅时左、上各补了 104、32 像素。
@@ -138,8 +141,16 @@ function writePoses(out, part, poses) {
     const frames = [];
     for (const [i, pose] of poses.entries()) {
         const name = `${part}/${i}`;
-        const {crop, body} = layer(name, pose.eye);
-        pose.crop = crop;
+        let body;
+        if (part === 'portrait') {
+            // 只取固定替换区，丢弃离线降噪余量；透明像素也替换，不能叠加。
+            const [, , w, h] = pose.border;
+            const pixels = png(i, w, h, portrait);
+            body = new Uint8Array(aligned(new Uint32Array(pixels.buffer), pose.border, pose.crop).buffer);
+            delete pose.border;
+        } else {
+            ({crop: pose.crop, body} = layer(name, pose.eye));
+        }
         const patches = pose.eye && EYES.map(face => new Uint32Array(png(`${name}-${face}`, 128, 80).buffer));
         if (manifest.blocks) {
             frames.push({pose, body, patches});
@@ -156,7 +167,8 @@ function writePoses(out, part, poses) {
 }
 
 function read(part) {
-    const [, data] = GLib.file_get_contents(`${source}/${part}/motion.json`);
+    const folder = part === 'portrait' ? portrait : `${source}/${part}`;
+    const [, data] = GLib.file_get_contents(`${folder}/motion.json`);
     return JSON.parse(new TextDecoder().decode(data));
 }
 
@@ -213,7 +225,7 @@ try {
 const reactions = {clips: Object.create(null), poses: []};
 const bodies = file('reactions.rgba');
 try {
-    for (const part of ['fold', 'walk', 'read', 'work', 'drag']) {
+    for (const part of ['fold', 'walk', 'read', 'work', 'drag', 'portrait']) {
         const {clips, poses} = read(part);
         const start = reactions.poses.length;
         for (const [name, frames] of Object.entries(clips)) {
@@ -234,4 +246,5 @@ index.write_all(new TextEncoder().encode(JSON.stringify(manifest)), null);
 index.close(null);
 const atlas = new Atlas(destination);
 print(`${atlas.poses.length} poses, ${EYES.length} eye patches per pose, ` +
-    `${atlas.reactions.poses.length} full reactions`);
+    `${atlas.reactions.clips.TiltLeft[0]} full reactions, ` +
+    `${atlas.reactions.poses.length - atlas.reactions.clips.TiltLeft[0]} local portraits`);

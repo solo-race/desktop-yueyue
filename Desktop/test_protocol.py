@@ -280,6 +280,53 @@ class Protocol(unittest.TestCase):
         self.assertEqual(second["interactions"]["lastRelease"], "Tap")
         self.assertEqual(last["step"], 15)
 
+    def test_scene_and_release(self):
+        # 同刻弹窗优先于拾取；关掉后宁等一秒，不在两次闪烁之间抢回画面。
+        blocked = dict(protectedAreas=[AREA])
+        frames = self.replay([request(0, event("Down"), scene=blocked),
+                              request(250_000, event("Up"), scene=blocked)] + [request(250_000)] * 4)
+        self.assertTrue(all(f["hidden"] and not f["interactions"]["grabs"] for f in frames[:-1]))
+        self.assertFalse(frames[-1]["hidden"])
+        self.assertEqual(frames[0]["feet"], frames[-1]["feet"])
+        self.assertEqual(frames[0]["footprint"], dict(left=568, top=456, right=712, bottom=720))
+        held, covered, released = self.replay([
+            request(0, event("Down")), request(80_000, event("Move", 50_000, 600, 300), scene=blocked),
+            request(10_000, event("Up", 10_000, 590, 280), scene=blocked)])
+        self.assertFalse(held["hidden"])
+        self.assertTrue(covered["hidden"] and released["hidden"])
+        self.assertEqual(covered["activity"], "Held")
+        self.assertEqual((released["activity"], released["interactions"]["releases"]), ("Falling", 1))
+        edges = dict(protectedAreas=[AREA | dict(height=20)] * 12,
+                     focus=dict(x=470, y=280, width=320, height=420))
+        frames = self.replay([request(250_000, scene=edges)] * 40)
+        self.assertTrue(any(f["plan"]["reason"] == "MakeRoom" and
+                            f["pose"]["travel"]["clip"] == "Stride" for f in frames))
+        self.assertFalse(any(f["hidden"] for f in frames))
+
+    def test_cursor_sample_does_not_create_events_or_backdate(self):
+        point = dict(protectedAreas=[], cursor=dict(x=825, y=540))
+        slow = request(250_000, scene=point)
+        sample = request(50_000, scene=point)
+        frames = self.replay([slow, slow] + [sample] * 7 + [request(), sample, slow])
+        self.assertFalse(any(f["pose"]["attentive"] for f in frames[:8]))
+        self.assertEqual(frames[8]["pose"]["social"]["kind"], "Watch")
+        self.assertFalse(any(f["pose"]["attentive"] for f in frames[9:]))
+        self.assertTrue(all(f["interactions"]["grabs"] == 0 for f in frames))
+        tap, = self.replay([request(0, event("Down"), event("Up"))])
+        self.assertIn(tap["pose"]["social"]["kind"], ("Nod", "EyeSmile", "Acknowledge"))
+        self.assertEqual((tap["pose"]["reaction"]["kind"], tap["displeasure"]), ("None", 0))
+
+    def test_approach_continues_when_entering_body(self):
+        # 最后一步进入拾取带由真实 Move 接管，不再带环境采样。停稳后仍应接上观察。
+        path = [request(50_000, scene=dict(protectedAreas=[], cursor=dict(x=961 - 16 * i, y=526)))
+                for i in range(19)]
+        frames = self.replay(path + [request(50_000, event("Move", 30_000, 657, 526))] +
+                             [request(50_000)] * 10)
+        self.assertEqual(frames[18]["pose"]["social"]["kind"], "Approach")
+        self.assertTrue(all(f["pose"]["attentive"] for f in frames[18:]))
+        self.assertEqual(frames[-1]["pose"]["social"]["kind"], "Watch")
+        self.assertEqual(frames[-1]["interactions"]["grabs"], 0)
+
     def test_unrepresentable_step(self):
         # 有限坐标，但单精度分辨率已大于站高，不能选择一个等于原地的目标。
         line = request(250_000, area=AREA | dict(x=1e10))
@@ -301,6 +348,14 @@ class Protocol(unittest.TestCase):
             request(0, *([event("Move")] * 65)), request().replace("[]", "null"),
             '{"elapsedUs":0,' + request()[1:], '{"unknown":0,' + request()[1:],
             request(workHint=None), request(workHint=1), request(workHint="private-value"),
+            request(scene={}), request(scene=dict(protectedAreas=None)),
+            request(scene=dict(protectedAreas=[AREA] * 13)),
+            request(scene=dict(protectedAreas=[None])),
+            request(scene=dict(protectedAreas=[AREA | dict(width=0)])),
+            request(scene=dict(protectedAreas=[], focus=AREA | dict(x=1e39))),
+            request(scene=dict(protectedAreas=[], focus=AREA | dict(title="private-value"))),
+            request(scene=dict(protectedAreas=[], cursor=dict(x=10))),
+            request(scene=dict(protectedAreas=[], cursor=dict(x=10, y=1e39))),
             '{"workHint":true,' + request(workHint=False)[1:],
             request().ljust(16 * 1024 + 1),
         ]
@@ -457,6 +512,20 @@ class LiveMemory(unittest.TestCase):
         saved = json.loads(self.file.read_text())
         self.assertEqual(saved["snapshot"]["deskTicks"], 2460)
         self.assertEqual(saved["memory"]["read"]["preference"], 0)
+
+        # 窄弹窗只碰桌子，恢复的第一拍也不能盖住操作区；不写窗口和鼠标到存档。
+        self.store(archive, 0)
+        scene = dict(protectedAreas=[dict(x=784, y=500, width=137, height=193)],
+                     focus=AREA, cursor=dict(x=917.125, y=419.625))
+        run = self.live(request(scene=scene), request(250_000, scene=scene))
+        first, paused = map(json.loads, run.stdout.splitlines())
+        self.assertTrue(first["hidden"] and paused["hidden"])
+        self.assertEqual(first["pose"]["desk"], paused["pose"]["desk"])
+        self.assertEqual(run.stderr, "")
+        encoded = self.file.read_text()
+        for value in ('"scene"', '"protectedAreas"', '"cursor"', '917.125', '419.625', '"x"', '"y"'):
+            self.assertNotIn(value, encoded)
+        self.assertEqual(json.loads(encoded)["snapshot"]["deskTicks"], 2460)
 
         self.store(archive, 1)
         run = self.live(request())

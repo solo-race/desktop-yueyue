@@ -131,6 +131,7 @@ public sealed partial class Simulation
             TickTravel();
             return;
         }
+        if (AvoidingUser && MakeRoom()) return;
         if (activity == Seated || routineRandom is null && activity is (Reading or Working))
             fatigue = MathF.Max(0, fatigue - Dt * .17f);
         if (routineRandom is not null && activity is (Reading or Working)) deskTicks++;
@@ -184,7 +185,7 @@ public sealed partial class Simulation
         velocity = default;
         route = [];
         if (routineRandom is not null && DeskPlan) BeginFreeTime();
-        if (plan.Intent == Intent.Sleep) sleepTicks = 0;
+        CancelBedtime();
         plan = new(Intent.Idle, reason);
         Begin(Idle, random.Next(Hz, 3 * Hz));
     }
@@ -200,15 +201,16 @@ public sealed partial class Simulation
         {
             if (fatigue >= .8f || choice < (sulking ? .55f : .08f + fatigue * .36f))
             {
-                StartSeat(Intent.Rest, sulking ? Reason.Upset : fatigue > .5f ? Reason.Tired : Reason.Rest);
-                return;
+                if (StartSeat(Intent.Rest, sulking ? Reason.Upset : fatigue > .5f ? Reason.Tired : Reason.Rest)) return;
             }
             if (routineRandom is null ? TryDeskActivity() : TryRoutineFocus()) return;
+            if (TryInvitation()) return;
         }
 
         // 普通散步至少走三步；刚离椅时，窄处能走一两步也先活动一下。
-        float left = (feet.X - MinX) / Size - .12f;
-        float right = (MaxX - feet.X) / Size - .12f;
+        var (min, max) = WalkingRoom;
+        float left = (feet.X - min) / Size - .12f;
+        float right = (max - feet.X) / Size - .12f;
         float available = MathF.Max(left, right);
         int minSteps = justRested && available < 3 * StrideLength / 2 ? 1 : 3;
         float minWalk = minSteps * StrideLength / 2;
@@ -237,21 +239,31 @@ public sealed partial class Simulation
 
     private bool StartSeat(Intent intent, Reason reason)
     {
+        if (step < nextSeat) return false;
         // 由右缘 .24 走到 .76，最多三步。只选能站稳的完整半周期，不滑向边界。
         bool withDesk = intent is Intent.Read or Intent.Work;
         int inward = Math.Sign(RestX(feet.X, intent) - feet.X);
+        bool blocked = SeatBlocked(feet.X, intent);
         float? target = null;
         // 已坐稳时不能带着椅子让位。桌具放不下则正常起身。
-        if (activity != Seated && inward != 0 && CanStep(inward))
+        if (activity != Seated && (inward != 0 || blocked))
         {
+            var (left, right) = WalkingRoom;
             for (int steps = 1; steps <= (withDesk ? 3 : 1); steps++)
             {
-                float mark = feet.X + inward * steps * (StrideLength / 2) * Size;
-                if (RestX(mark, intent) != mark) continue;
-                target = mark;
-                break;
+                foreach (int sign in (ReadOnlySpan<int>)[-1, 1])
+                {
+                    if (inward != 0 && sign != inward || !CanStep(sign)) continue;
+                    float mark = feet.X + sign * steps * (StrideLength / 2) * Size;
+                    if (mark < left || mark > right || RestX(mark, intent) != mark || SeatBlocked(mark, intent)) continue;
+                    target = mark;
+                    inward = sign;
+                    break;
+                }
+                if (target != null) break;
             }
         }
+        if (blocked && target is null) return false;
         if (withDesk)
         {
             if (!DeskFits || (inward != 0 && target is null)) return false;
@@ -402,10 +414,12 @@ public sealed partial class Simulation
         get
         {
             if (!OnFloor || activity == Held) return Contact.None;
-            if (activity is Aligning or Departing || unfold.Clip == RestClip.Align)
+            var greeting = Inviting && lookKind == SocialKind.Greet ? Greeting() : default;
+            if (activity is Aligning or Departing || unfold.Clip == RestClip.Align || greeting.Clip == RestClip.Align)
             {
                 // 就位前半段抬左脚，后半段抬右脚；包括中途放回地面时的逆放。
-                int frame = unfold.Clip == RestClip.Align ? unfold.Frame : SampleRest(activity, age).Frame;
+                int frame = unfold.Clip == RestClip.Align ? unfold.Frame :
+                    greeting.Clip == RestClip.Align ? greeting.Frame : SampleRest(activity, age).Frame;
                 if (frame % (AlignFrames / 2) == 0) return Contact.Both;
                 return frame < AlignFrames / 2 ? Contact.Right : Contact.Left;
             }

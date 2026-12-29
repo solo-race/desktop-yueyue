@@ -1,6 +1,7 @@
 // 只生成输入，不在被测进程里常驻整条路线。每个窗口从种子 27 重新推进。
 import {deskArea, intervals, replay} from './studio.js';
 import {encounter} from './encounters.js';
+import {visit} from './visits.js';
 
 const [root, ...selected] = ARGV;
 const want = name => !selected.length || selected.includes(name);
@@ -26,6 +27,14 @@ function interactions(name, scenes) {
 }
 
 window('idle', 0, 484);
+if (want('social')) {
+    for (const name of ['approach', 'left', 'above', 'taps', 'walk', 'page', 'typing', 'greeting', 'busy', 'reserve']) {
+        for (const {frame, visible} of visit(root, name)) {
+            if (visible && frame.step % 2 === 0)
+                print('social', JSON.stringify(frame));
+        }
+    }
+}
 window('walk', 484, 1732);
 window('read', 5978, 8020);
 window('work', 5871, 6811, true);

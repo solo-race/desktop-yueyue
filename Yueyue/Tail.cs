@@ -192,6 +192,17 @@ public sealed partial class Simulation
         var area = activity is Walking or Turning && feet.X == previousFeet.X ? tailDesk : desk;
         float scale = MathF.Min(EdgeScale(feet.X - area.Left, feet.X - left),
             EdgeScale(area.Left + area.Width - feet.X, right - feet.X));
+        foreach (var obstacle in obstacles)
+        {
+            if (obstacle.Top >= FootBottom(feet) || obstacle.Floor <= feet.Y - 1.1f * Size) continue;
+            // 工作区本已有心尖余量。窗口边另留转身时尾根的平移和一拍窗缘微动，
+            // 让宿主在下一帧到来前也能保留这幅画面，不必反复整组隐去。
+            float pad = (.02f + WindowSlop) * Size;
+            if (obstacle.Left >= feet.X)
+                scale = MathF.Min(scale, EdgeScale(obstacle.Left - feet.X - pad, right - feet.X));
+            else if (obstacle.Left + obstacle.Width <= feet.X)
+                scale = MathF.Min(scale, EdgeScale(feet.X - (obstacle.Left + obstacle.Width) - pad, feet.X - left));
+        }
         if (scale < 1)
             for (int i = 1; i < p.Length; i++)
                 p[i].X = feet.X + scale * (p[i].X - feet.X);

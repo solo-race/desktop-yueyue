@@ -9,9 +9,9 @@ import System from 'system';
 const data = pixels => pixels instanceof Uint8Array ? pixels : pixels.get_data();
 
 // 绘制参数和拾取带也须逐帧一致。模型锚点由 atlas.js 全量核对，像素另查实际上传。
-function motion({index, face, angle, left, top, boxes, tailX, tailY, rootShift, rootDrop, spell, desk, remains}) {
+function motion({index, face, portrait, angle, left, top, boxes, tailX, tailY, rootShift, rootDrop, spell, desk, remains}) {
     const effect = s => s && [s.cue, s.amount, s.x, s.y, s.scale, s.edge, s.motes];
-    return JSON.stringify([index, face, angle, left, top, boxes, tailX, tailY, rootShift, rootDrop,
+    return JSON.stringify([index, face, portrait, angle, left, top, boxes, tailX, tailY, rootShift, rootDrop,
         effect(spell), spell?.tip, spell?.contact, effect(desk), desk?.item, desk?.cover, desk?.crown,
         remains && [remains.left, remains.top, effect(remains.spell), effect(remains.desk)]]);
 }
@@ -69,7 +69,7 @@ function watchBlocks(blocks) {
 
 export async function verify({sprite, displaySprite}, original, current, trace) {
     const slots = ['chair', 'body', 'desk'].map(name => ({name, actor: sprite(), updates: 0, rewrites: 0}));
-    let active, context, report, count = 0, samples = 0;
+    let active, context, report, count = 0, samples = 0, portraits = 0, restored = 0;
     const full = St.ImageContent.prototype.set_bytes;
     const region = Cogl.Texture.prototype.set_region;
     St.ImageContent.prototype.set_bytes = function (...args) {
@@ -129,7 +129,14 @@ export async function verify({sprite, displaySprite}, original, current, trace) 
                     format !== Cogl.PixelFormat.RGBA_8888 || patch.length !== h * stride)
                     throw new Error('局部上传参数不符');
                 const whole = w === image.width && h === image.height;
-                if ((whole ? ++slot.rewrites : ++slot.updates) <= 12) {
+                let sample = (whole ? ++slot.rewrites : ++slot.updates) <= 12;
+                if (image.surface?.base === last.surface?.base &&
+                    (image.portrait != null || last.portrait != null)) {
+                    if (whole || w !== 208 || h !== 240)
+                        throw new Error('歪头和回正都必须覆盖整个头部局部区，不能重写下身');
+                    sample = image.portrait != null ? ++portraits <= 8 : ++restored <= 5;
+                }
+                if (sample) {
                     readback(context, slot.bytes, image.width, image.height, slot.region, expected.pixels);
                     samples++;
                 }
@@ -152,9 +159,10 @@ export async function verify({sprite, displaySprite}, original, current, trace) 
     Cogl.Texture.prototype.set_region = region;
     for (const slot of slots)
         slot.actor.destroy();
-    if (!slots[1].updates || !slots[2].updates || slots.some(slot => !slot.rewrites))
-        throw new Error('未覆盖眼睛、桌前局部上传或同尺寸纹理复用');
+    if (!portraits || !restored || slots[1].updates <= portraits + restored ||
+        !slots[2].updates || slots.some(slot => !slot.rewrites))
+        throw new Error('未覆盖眼睛、头部、回正、桌前局部上传或同尺寸纹理复用');
     report();
-    print(`${count} frames, ${slots[1].updates} eye, ${slots[2].updates} contact updates, ` +
+    print(`${count} frames, ${slots[1].updates} face (${portraits} head, ${restored} restore), ${slots[2].updates} contact updates, ` +
         `${slots.map(slot => slot.rewrites).join('/')} rewrites, ${samples} native readbacks match`);
 }

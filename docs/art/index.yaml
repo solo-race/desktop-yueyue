@@ -32,6 +32,12 @@ desktop_sprites:
   stage: art/blender/reed/stage.py
   footwork: art/blender/reed/gait.py
   upper_body: art/blender/reed/gesture.py
+  portrait:
+    source: art/blender/vesper/portrait.py
+    compare: Desktop/tests/portraits.js
+    body: Front
+    crop: [112, 0, 208, 240]
+    samples: {TiltLeft: 8, TiltRight: 8, RaiseChin: 8, Bow: 8, EyeSmile: 4}
   dress_and_hair: art/blender/reed/drape.py
   sitting: art/blender/vesper/sitting.py
   point: art/blender/vesper/point.py

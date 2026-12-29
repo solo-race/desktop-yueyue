@@ -21,6 +21,8 @@ def records(root):
         ("reactions.rgba", data["reactions"]["poses"],
          {"fold": 0, "walk": r["LookBack:-1"][0], "read": r["Smile"][0], "work": r["Nod"][0], "drag": r["Tug"][0]}),
     ):
+        if filename == "reactions.rgba" and "TiltLeft" in r:
+            starts["portrait"] = r["TiltLeft"][0]
         pixels = np.memmap(root / filename, "<u4", "r")
         offset = contacts = 0
 
@@ -36,7 +38,7 @@ def records(root):
                     contacts += bool(pose.get("contact"))
                     for _ in range(4):
                         yield "eye", group, i, pose, take(128, 80)
-                elif pose["contact"]:
+                elif pose.get("contact"):
                     yield "contact", group, i, pose, take(208, 80)
         if filename == "pixels.rgba":
             take(*data["chair"]["crop"][2:])

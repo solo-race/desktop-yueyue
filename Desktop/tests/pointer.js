@@ -6,7 +6,7 @@ import Meta from 'gi://Meta';
 import St from 'gi://St';
 import System from 'system';
 
-import {connectPointer} from '../gnome/pointer.js';
+import {connectPointer, setCovered} from '../gnome/pointer.js';
 
 const Plugin = GObject.registerClass(class Plugin extends Meta.Plugin {});
 const context = Meta.create_context('YueyuePointer');
@@ -20,7 +20,7 @@ if (!ok || !context.setup() || !context.get_backend().is_headless() ||
 // 模拟角色左右各有十个像素透明边。使用真实的拾取栈、隐式捕获和交叉事件。
 const Target = GObject.registerClass(class Target extends St.Widget {
     vfunc_pick(pick) {
-        if (!this.reactive || !this.should_pick(pick))
+        if (!this.opacity || !this.reactive || !this.should_pick(pick))
             return;
         const box = new Clutter.ActorBox();
         box.init_rect(10, 0, 40, 200);
@@ -100,6 +100,17 @@ async function exercise() {
         await run(() => pet.reactive = true);
         await run(down, up); // 不移动鼠标也应重新命中，不能仍由下层接收。
         expect('Down(920,365) Up(920,365)');
+        await run(down, () => setCovered(pet, true));
+        if (!syncPointer() || !pet.mapped || pet.has_pointer)
+            throw new Error('临时遮挡须保留原手势、撤销拾取');
+        await run(move(913, 384), up, down, up);
+        expect('Move(913,384) Up(913,384) Leave Behind');
+        if (syncPointer())
+            throw new Error('已松手仍占用指针');
+        await run(() => setCovered(pet, false));
+        await run(down, up);
+        expect('Down(913,384) Up(913,384)');
+        await run(move(920, 365));
         await run(down, () => pet.reactive = false, move(930, 380), move(1020, 517), up);
         expect('Down(920,365) Cancel');
         await run(() => pet.reactive = true, move(910, 440));
@@ -146,4 +157,4 @@ async function exercise() {
 
 await exercise();
 System.gc();
-print('Mutter: drag, pass-through, re-enable, hide, modal grab and lost events passed');
+print('Mutter: drag, pass-through, re-enable, cover, hide, modal grab and lost events passed');

@@ -25,7 +25,7 @@ public sealed partial class Simulation
     public Frame State => new(step, feet, velocity, facing, IsSleeping ? Sleeping : activity,
         Progress, OnFloor, Support, plan, fatigue, displeasure, interactions, IsSleeping
             ? CurrentPose() with { Expression = Expression.Drowsy, Blink = 1, Attentive = false, Eyes = default, Head = default }
-            : CurrentPose());
+            : CurrentPose(), Occupied, hidden);
 
     public Simulation(Workspace workspace, float size, int seed = 27)
     {
@@ -37,6 +37,7 @@ public sealed partial class Simulation
         deskRandom = new Random(seed ^ 0x517A231B);
         // 心情和摆尾各自抽签，不能改变下一次出行和休息的结果。
         moodRandom = new Random(seed ^ 0x2AC74B16);
+        socialRandom = new Random(seed ^ 0x6541BC0D);
         tailRandom = new Random(~seed);
         feet = new(desk.Left + desk.Width / 2, desk.Floor);
         Begin(Idle, 2 * Hz);
@@ -62,10 +63,11 @@ public sealed partial class Simulation
             while (TimeOf(step + 1) < input.At) Tick(onStep);
             Elapsed = input.At;
             if (plan.Intent == Intent.Sleep && input.Kind == Pointer.Down && HitTest(input.Position)) Wake();
-            if (plan.Intent != Intent.Sleep) Observe(input);
+            if (!hidden && plan.Intent != Intent.Sleep) Observe(input);
             var before = interactions;
             var interest = ActiveInterest;
             HandleDrag(input);
+            CheckCover();
             if (routineRandom is not null) LearnGesture(before, interest);
         }
         while (TimeOf(step + 1) <= end) Tick(onStep);
@@ -77,6 +79,9 @@ public sealed partial class Simulation
         workspace.Validate();
         if (desk == workspace) return;
         if (map is not null) SetActivityMap(null);
+        SetWindows([]);
+        activeWindow = null;
+        if (cursor.HasValue) ForgetPointer();
         bool grounded = OnFloor;
         bool sidesChanged = desk.Left != workspace.Left || desk.Width != workspace.Width;
         float oldX = feet.X;
@@ -96,7 +101,10 @@ public sealed partial class Simulation
     private void Tick(Action<Frame>? onStep)
     {
         Elapsed = TimeOf(++step);
-        bool advanced = Interrupted || !PauseForReaction();
+        if (step >= stableAt) activeWindow = pendingWindow;
+        if (hidden) TickCover();
+        if (!hidden && activity is Walking or Turning && (obstacles.Length != 0 || AvoidingUser)) CheckRoute();
+        bool advanced = Interrupted || (!hidden || IsSleeping) && !PauseForReaction();
         if (routineRandom is not null) LearnStep(advanced);
         if (advanced)
         {
@@ -113,6 +121,7 @@ public sealed partial class Simulation
             }
         }
         TickPose();
+        CheckCover();
         onStep?.Invoke(State);
     }
 
@@ -174,6 +183,7 @@ public sealed partial class Simulation
 
     private bool HitTest(Vector2 position, Vector2 anchor)
     {
+        if (hidden) return false;
         Vector2 local = (position - anchor) / Size;
         return InOval(local, -.76f, .23f, .24f) || InOval(local, -.42f, .2f, .26f)
             || (MathF.Abs(local.X) < .14f && local.Y is >= -.26f and <= 0);

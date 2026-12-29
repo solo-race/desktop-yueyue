@@ -1,6 +1,6 @@
 import GLib from 'gi://GLib';
 
-import {FramePipe} from '../gnome/pipe.js';
+import {FramePipe, obstructed} from '../gnome/pipe.js';
 
 const area = {x: 0, y: 0, width: 1280, height: 720};
 const frames = [];
@@ -83,6 +83,21 @@ check(pipe._process.get_successful() && !frames.length && !errors.length,
     '关闭时应完成在途 I/O、停止回调且子进程正常退出');
 check(GLib.file_test(memory, GLib.FileTest.IS_REGULAR), '正常关闭应保存到测试目录');
 
+// 菜单贴着尾尖轻微移动。用上一拍的真实画面检查下一次布局：
+// 若仅新尾尖安全，宿主仍会在读图前反复隐去整个人物，读完又亮起来。
+const edge = start();
+try {
+    for (let i = 0; i < 12; i++) {
+        const menu = {x: 355 + i % 2 * 12, y: 360, width: 180, height: 360};
+        edge.tick(area, {protectedAreas: [menu]});
+        await edge._flight;
+        check(frames.length === 1 && frames[0] && !obstructed(frames.shift(), [menu]),
+            '贴着尾尖的菜单微动使整组画面闪烁');
+    }
+} finally {
+    await edge.close();
+}
+
 // 快速抛出后，画面可能还停在松手前，或者下一帧仍在读图。
 // 接住不应漏掉，也不能把这段飞行当成第二次甩动。
 for (const shownActivity of ['Held', 'Falling', '在途']) {
@@ -142,6 +157,23 @@ async function waitForRead() {
     finish = null;
     return release;
 }
+const clear = {protectedAreas: []};
+async function reappear() {
+    for (let i = 0; i < 5 && !finish; i++) {
+        await delay(260);
+        loading.tick(area, clear);
+        const end = GLib.get_monotonic_time() + 5_000_000;
+        while (loading._flight && !finish) {
+            check(!errors.length && GLib.get_monotonic_time() < end, '等待恢复超时');
+            await delay(5);
+        }
+    }
+    check(!!finish, '空间恢复后没有重新请求贴图');
+    (await waitForRead())();
+    const [frame] = await receive();
+    check(!frame.hidden, '恢复后必须交付可见帧');
+    return frame;
+}
 try {
     loading.tick(area);
     const first = await waitForRead();
@@ -156,6 +188,46 @@ try {
     next();
     const [frame, image] = await receive();
     check(image === frame.feet.x && image < 0 && requests === 2, '恢复后贴图和工作区不同步');
+    const old = {...frame, pose: {...frame.pose, propExit: {feet: {x: -1100, y: 720}}}};
+    const menu = {x: -990, y: 610, width: 62, height: 99};
+    check(!obstructed(frame, [menu]) && obstructed(old, [menu]), '不能漏掉另一个位置正在消散的桌椅');
+    const late = {...frame, pose: {...frame.pose, tail: {...frame.pose.tail, heart: {x: -910}}}};
+    check(obstructed(late, [menu]), '新弹窗也保护旧图还未收回的心尖');
+    let reads = 0;
+    const sample = () => { reads++; return {x: 900, y: 350}; };
+    const covered = {protectedAreas: [area]};
+    loading.tick(area, clear, sample);
+    const slow = await waitForRead();
+    for (let i = 0; i < 20; i++)
+        loading.tick(area, covered, sample);
+    slow();
+    await loading._flight;
+    check(frames.length === 1 && frames.shift()[0] === null, '晚到贴图覆盖了新弹窗');
+    check(reads === 1 && requests === 3, '在途时不得重复采样');
+    loading.tick(area, covered);
+    await loading._flight;
+    check(!frames.length && requests === 3 && !finish, '隐藏时不需要准备图像');
+    const {feet} = await reappear();
+    loading.input('Down', feet.x, feet.y - 110);
+    loading.tick(area, clear);
+    (await waitForRead())();
+    const [held] = await receive();
+    check(held.activity === 'Held' && loading._pickStep === held.step, '抓取未显示');
+    loading.tick(area, clear);
+    const pending = await waitForRead();
+    loading.tick(area, covered);
+    check(frames.length === 1 && frames.shift()[0] === null && loading._pickStep === undefined,
+        '新弹窗应当立即让已显示的旧帧消失且不可再抓');
+    loading.input('Up', feet.x, feet.y - 110);
+    pending();
+    await loading._flight;
+    check(!frames.length && loading._inputs[0].kind === 'Up', '遮挡时不可回亮，也不可清掉松手');
+    loading.tick(area, covered);
+    await loading._flight;
+    check(!frames.length && !finish, '容纳松手的隐藏帧不应重新读图');
+    const dropped = await reappear();
+    check(dropped.activity !== 'Held' && dropped.interactions.releases === 1 &&
+        dropped.interactions.lastRelease !== 'Cancel', '遮挡期间的松手须真正结算');
     loading.tick(area);
     const last = await waitForRead();
     const stopped = loading.close();
@@ -195,4 +267,4 @@ check(stalled._process.get_if_signaled() && stalled._process.get_term_sig() === 
     !frames.length && errors.length === 1, '关闭时应回收卡死的子进程，不能再回调');
 GLib.unlink(memory);
 GLib.rmdir(directory);
-print('GJS ↔ Desktop: backpressure, drag, pause, shutdown and failure passed');
+print('GJS ↔ Desktop: backpressure, drag, delayed cover, pause, shutdown and failure passed');

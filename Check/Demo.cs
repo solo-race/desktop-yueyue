@@ -4,6 +4,48 @@ using static Yueyue.Activity;
 
 static class Demo
 {
+    public static void Workday(int seed)
+    {
+        Console.WriteLine($"月月 · seed={seed} · 09:00–17:00 模拟工作日，办公提示、最大化窗口，15 Hz 合成指针，从不点击");
+        Console.WriteLine("情景           主动次数 / 总秒数   注视秒数   活动分钟（阅读 / 办公 / 走路）");
+        void Run(string label, Func<int, Vector2?> pointer, double warmth = 0)
+        {
+            const int hz = Simulation.Hz;
+            Workspace desk = new(0, 32, 1920, 1008);
+            RoutineMemory memory = new() { Trust = warmth, Walk = new() { Affinity = warmth } };
+            var sim = new Simulation(desk, 240, seed, new(9, 0), memory) { WorkHint = true };
+            sim.SetWindows([], desk);
+            int read = 0, work = 0, walk = 0, offers = 0, active = 0, glance = 0;
+            Action<Frame> count = f =>
+            {
+                if (f.Hidden) return;
+                if (f.Activity == Reading) read++;
+                if (f.Activity == Working) work++;
+                if (f.Activity == Walking) walk++;
+                if (f.Pose.Social.Kind is SocialKind.Approach or SocialKind.Watch) glance++;
+                if (f.Pose.Social.Kind is not (SocialKind.Invite or SocialKind.Greet)) return;
+                if (f.Pose.Social.Tick == 0) offers++;
+                active++;
+            };
+            for (int i = 0; i < 8 * 3600 * hz; i += 4)
+            {
+                sim.SamplePointer(pointer(i));
+                sim.Advance(Simulation.TimeOf(i + 4) - sim.Elapsed, onStep: count);
+            }
+            const double minute = 60 * hz;
+            Console.WriteLine($"{label}     {offers,3} / {active / (double)hz,4:F1}     {glance / (double)hz,7:F1}" +
+                $"        {read / minute,5:F1} / {work / minute,5:F1} / {walk / minute,5:F1}");
+        }
+
+        static Vector2? Visit(int tick) => new(805 + 105 * (tick / (12 * Simulation.Hz) % 2), 335);
+        Run("无指针输入  ", _ => null);
+        Run("指针原地停留", _ => new(420, 865));
+        Run("连续来回操作", t => new(720 + 90 * MathF.Sin(t * .12f), 895 + 60 * MathF.Cos(t * .127f)));
+        Run("间歇移动初见", Visit);
+        Run("间歇移动亲近", Visit, 1);
+        Run("间歇移动疏远", Visit, -1);
+    }
+
     public static void Routine(int seed)
     {
         TimeOnly start = new(16, 0);
@@ -142,7 +184,11 @@ static class Demo
                     _ => ""
                 };
             }
-            if (f.Pose.Attentive) action += "·注视";
+            if (f.Pose.Attentive) action += f.Pose.Social.Kind switch
+            {
+                SocialKind.Acknowledge => "·眨眼回应", SocialKind.Nod => "·点头回应",
+                SocialKind.EyeSmile => "·眯眼笑", _ => "·注视"
+            };
             else if (last.Pose.Attentive) action += "·收回目光";
             string mood = f.Pose.Expression switch
             {
@@ -177,7 +223,7 @@ static class Demo
         void Release()
         {
             t.Send(Pointer.Up, t.Hand);
-            t.Send(Pointer.Leave);
+            if (t.State.Interactions.LastRelease != ReleaseKind.Tap) t.Send(Pointer.Leave);
             Show(t.State);
         }
         // 只观察她的选择，等到途中再拎；若一直不走，就在原处互动。
@@ -208,6 +254,7 @@ static class Demo
         Wait(6);
         Release();
         Wait(60);
+        t.Send(Pointer.Leave);
 
         WaitForWalk();
         var start = Grab("缓提放回");

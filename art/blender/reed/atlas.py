@@ -59,17 +59,22 @@ def _alpha(path, size):
         bpy.data.images.remove(image)
 
 
-def _boxes(alpha, waist_x):
+def bands(alpha, rows):
     # Opaque even with closed eyes. Leave room for filtering and keep holes
     # between the two moving legs instead of claiming the whole rectangle.
     opaque = alpha >= .985
     boxes = []
-    for top in range(40, 520, 20):
+    for top in rows:
         solid = opaque[top-4:top+24].all(axis=0)
         runs = np.flatnonzero(np.diff(np.r_[False, solid, False])).reshape(-1, 2)
         for x, end in runs.tolist():
             if end-x >= 17 and x < 300 and end > 132:
                 boxes.append([x+4, top, end-x-8, 20])
+    return boxes
+
+
+def _boxes(alpha, waist_x):
+    boxes = bands(alpha, range(40, 520, 20))
     if not any(x <= waist_x < x+w and y == 280 for x, y, w, _ in boxes):
         raise ValueError('腰部不透明命中断开')
     return boxes

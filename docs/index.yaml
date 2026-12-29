@@ -7,6 +7,7 @@ documents:
   art: docs/art/index.yaml
   memory: docs/memory/index.yaml
   daily_routine: docs/routine.md
+  companionship: docs/companionship.md
   navigation: docs/navigation.md
   desktop_protocol: docs/desktop-protocol.md
   desk_activities: docs/desk-activities.md
@@ -22,6 +23,9 @@ modules:
       decisions: Yueyue/Autonomy.cs
       desk_activities: Yueyue/DeskActivity.cs
       contextual_reactions: Yueyue/Reactions.cs
+      companionship: Yueyue/Attention.cs
+      protected_areas: Yueyue/Avoidance.cs
+      focus_and_pointer: Yueyue/QuietSpace.cs
       routine: Yueyue/Routine.cs
       habit_learning: Yueyue/RoutineMemory.cs
       daily_rhythm: Yueyue/DailyRhythm.cs
@@ -45,6 +49,8 @@ modules:
       desk_cycles: Check/DeskChecks.cs
       desk_interruptions: Check/DeskInterruptions.cs
       reactions: Check/ReactionChecks.cs
+      companionship: Check/CompanionChecks.cs
+      avoidance: Check/AvoidanceChecks.cs
       walking_interruptions: Check/WalkReactions.cs
       rough_drag: Check/DragReactions.cs
       habit_learning: Check/MemoryChecks.cs
@@ -72,16 +78,23 @@ modules:
       motion_blocks: Desktop/gnome/blocks.js
       frames: Desktop/gnome/pipe.js
       pointer: Desktop/gnome/pointer.js
+      desktop_scene: Desktop/gnome/scene.js
       renderer: Desktop/gnome/render.js
       token_and_chair: Desktop/gnome/spell.js
       desk_props: Desktop/gnome/desk.js
       tail: Desktop/gnome/tail.js
       pipe_test: Desktop/tests/pipe.js
       pointer_test: Desktop/tests/pointer.js
+      scene_test: Desktop/tests/scene.js
+      shell_test: Desktop/tests/shell.py
+      shell_driver: Desktop/tests/shell.js
+      gtk_fixture: Desktop/tests/window.py
       renderer_test: Desktop/tests/render.js
       desk_test: Desktop/tests/desk.js
       reaction_test: Desktop/tests/reactions.js
       interaction_sequences: Desktop/tests/encounters.js
+      companion_sequences: Desktop/tests/visits.js
+      portrait_comparison: Desktop/tests/portraits.js
       offline_replay: Desktop/tests/studio.js
       atlas_test: Desktop/tests/atlas.js
       asset_survey: Desktop/tests/survey.py
@@ -97,6 +110,7 @@ commands:
   build: [dotnet, build, Check, -c, Release]
   test: [dotnet, run, --project, Check, -c, Release, --, test]
   demo: [dotnet, run, --project, Check, -c, Release, --, demo, --seed, "27"]
+  workday: [dotnet, run, --project, Check, -c, Release, --, workday, --seed, "27"]
   routine: [dotnet, run, --project, Check, -c, Release, --, routine, --seed, "27"]
   night: [dotnet, run, --project, Check, -c, Release, --, night, --seed, "27"]
   build_desktop: [dotnet, build, Desktop, -c, Release]
