@@ -678,14 +678,15 @@ function companion() {
         c.paint();
         text(c, '月月    /    三种回应', 28, 13, 30);
         text(c, '动作特写    ·    离屏回放    2.5 ×', 930, 21, 21, accent);
-        const keys = [[38, 80, 93], [35, 84, 106], [44, 86, 124], [44, 86, 124]];
+        const keys = [[38, 80, 93], [35, 84, 106], [44, 86, 144], [44, 86, 144]];
         for (const [i, {key, title, track}] of shots.entries()) {
             const [before, peak, after] = keys[i].map(t => track[t]);
             const pose = peak.frame.pose;
             const smile = key === 'taps', wave = key === 'greeting';
             if (smile ? pose.gesture.cue !== 'SoftSmile' || after.frame.pose.blink < .8 :
                 wave ? pose.rest.clip !== 'Wave' || pose.rest.frame !== 32 || after.frame.pose.rest.frame !== 48 :
-                pose.gesture.cue !== 'Glance' || pose.travel.direction !== (key === 'walk' ? 1 : -1))
+                pose.gesture.cue !== 'Glance' || pose.gesture.amount !== 1 ||
+                pose.travel.direction !== (key === 'walk' ? 1 : -1) || after.frame.pose.gesture.cue !== 'None')
                 throw new Error(`动作特写与剪辑不符：${title}`);
             const captions = [smile ? '轻点前' : wave ? '招呼前' : title, wave ? '抬手，掌心朝前' : label(peak),
                 smile ? '眨眼' : wave ? '向外挥' : '看回前方'];

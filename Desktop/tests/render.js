@@ -3,7 +3,7 @@ import Cairo from 'cairo';
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {Renderer, WIDTH, HEIGHT, paintTail, paintBehind, paintBody, paintPet, replay, rgbaBytes} from './studio.js';
+import {Renderer, WIDTH, HEIGHT, paintTail, paintBehind, paintBody, paintPet, intervals, replay, rgbaBytes} from './studio.js';
 import {visit} from './visits.js';
 
 const [root, previews] = ARGV;
@@ -232,23 +232,27 @@ function verify(frame, image, scale, name) {
     count++;
 }
 
-function eye(frame, x, blink) {
-    const sample = {...frame, pose: {...frame.pose, eyes: {x}, blink}};
-    const image = renderer.prepare(sample);
+function iris(image, start = 0, end = 128) {
     const {eye: [ex, ey], crop: [left, top]} = renderer.atlas.poses[image.index];
     const data = rgbaBytes(image.pixels);
     let weight = 0;
     let sum = 0;
     for (let row = 0; row < 80; row++) {
-        for (let col = 0; col < 128; col++) {
+        for (let col = start; col < end; col++) {
             const i = ((ey - top + row) * image.width + ex - left + col) * 4;
             const red = Math.max(0, data[i] - data[i + 1] - 40) * data[i + 3];
             sum += red * col;
             weight += red;
         }
     }
-    require(renderer.prepare(sample).pixels === image.pixels, '同一画面不应重复装配');
     return {weight, center: sum / weight};
+}
+
+function eye(frame, eyeSide, blink) {
+    const sample = {...frame, pose: {...frame.pose, eyeSide, blink}};
+    const image = renderer.prepare(sample);
+    require(renderer.prepare(sample).pixels === image.pixels, '同一画面不应重复装配');
+    return iris(image);
 }
 
 function expressions(frame) {
@@ -595,6 +599,43 @@ const portraits = new Set();
 const localClips = renderer.atlas.reactions.clips;
 const lower = rgbaBytes(renderer.atlas.image(0, '')).slice(240 * renderer.atlas.poses[0].crop[2] * 4);
 
+// 分开量实际画面里的两只眼。正视与头片首尾应相差不到半个源像素，不能靠闭眼通过。
+const front = {index: 0, pixels: renderer.atlas.image(0, ''), width: renderer.atlas.poses[0].crop[2]};
+const neutral = [0, 64].map(x => iris(front, x, x + 64));
+function frontEyes(image, step, blink = 0) {
+    require(image.index === 0, `正视时换了身体：${step}`);
+    for (const [i, ref] of neutral.entries()) {
+        const {weight, center} = iris(image, i * 64, (i + 1) * 64);
+        const ratio = weight / ref.weight;
+        require(blink >= .8 ? ratio < .4 : blink >= .3 ? ratio > .4 && ratio < .8 :
+            ratio > .9 && Math.abs(center - ref.center) < .5, `正视偏移或眨眼错误：${step} / ${i}`);
+    }
+}
+
+// 逐拍合成作对照，再以 30 Hz 请求同一行程。按放保留原拍及零时长请求，
+// 逆序重绘时不能借用上一帧的眼神，也不能依赖读到了每一张头片。
+function mergedReplies(seq) {
+    const expected = seq.map(({frame}) => composite(frame));
+    let step = seq[0].frame.step - 1;
+    const lead = intervals(0, step, 15);
+    const ticks = [...lead], shown = [];
+    for (const [i, {frame, scene, down, cursor}] of seq.entries()) {
+        const tap = !!down !== !!seq[i - 1]?.down;
+        if (i % 2 && !tap)
+            continue;
+        const [[us]] = intervals(step, frame.step, 2);
+        ticks.push([us, null, 0, 0, scene]);
+        if (tap)
+            ticks.push([0, down ? 'Down' : 'Up', cursor.x, cursor.y]);
+        shown.push([ticks.length - lead.length - 1, i]);
+        step = frame.step;
+    }
+    const frames = replay(root, seq[0].area, ticks, false, lead.length);
+    for (const [j, i] of shown.reverse())
+        require(frames[j].step === seq[i].frame.step && composite(frames[j]) === expected[i],
+            `合帧或倒序重读改变回应画面：${seq[i].frame.step}`);
+}
+
 // 同机位中性唇线约 3 像素宽，张口笑约 7 像素高。检查实际装配到脸上的
 // 唇线，防止把眨眼当成浅笑，或在合眼一瞬又换回张口的表情。
 function checkSmile(image) {
@@ -624,11 +665,21 @@ for (const name of ['approach', 'left', 'above', 'taps']) {
         require(noticed > 66 && noticed < 124 && tilt > 124 &&
             renderer.prepare(seq[noticed + 4].frame).face === 'right', '掠过、靠近和停稳后的眼神顺序错误');
     } else if (name === 'taps') {
+        mergedReplies(seq);
         const smile = seq.filter(s => s.frame.pose.social.kind === 'SoftSmile');
         const keys = smile.map(s => localClips.SoftSmile.indexOf(renderer.prepare(s.frame).portrait));
         require(smile.length === 102 && keys.filter(i => i === 7).length >= 55 &&
             keys[32] === 7 && keys[47] === 9 && keys[72] === 7 && keys.at(-1) === -1,
         '浅笑应有停留，眨眼后嘴角也不能立刻收回');
+        // 原片第 04 段从零基 644 帧开始。第二次按放在 836/840，点头从 845 起。
+        for (const [start, end] of [[50, 53], [145, 149], [186, 202], [229, 247]]) {
+            for (const {frame} of seq.slice(start, end + 1))
+                frontEyes(renderer.prepare(frame), frame.step);
+        }
+        for (const t of [93, 216])
+            frontEyes(renderer.prepare(seq[t].frame), seq[t].frame.step, 1);
+        require(renderer.prepare(seq[160].frame).face === 'left' &&
+            renderer.prepare(seq[260].frame).face === 'right', '轻回应后没有继续向两侧张望');
     }
     for (const {frame} of seq) {
         const image = renderer.prepare(frame);
@@ -652,17 +703,23 @@ require(portraits.size === 42, `只覆盖了 ${portraits.size} 个正面头部�
 const turns = new Set();
 for (const name of ['walk', 'reverse', 'lift', 'plant']) {
     const seq = visit(root, name);
+    mergedReplies(seq);
     const replies = seq.filter(s => s.frame.pose.social.kind === 'Glance');
-    require(replies.length === (name === 'plant' ? 30 : 50) &&
+    require(replies.length === (name === 'plant' ? 30 : 77) &&
         renderer.prepare(replies[4].frame).face === 'blink', `行走回应起落错误：${name}`);
+    const arc = [];
+    let facingUser = 0;
     last.fill(null);
     for (const {frame} of replies) {
         const image = renderer.prepare(frame);
         const {gesture, travel} = frame.pose;
         support(frame, image);
         const key = Math.round(gesture.amount * 5);
+        if (arc.at(-1) !== key)
+            arc.push(key);
         if (!key) {
-            require(image.portrait === null, '还未侧头就切了局部片');
+            require(image.portrait === null && (frame.pose.blink >= .3 ||
+                image.face === (travel.direction > 0 ? 'right' : 'left')), '侧头前后没有看回行进方向');
             continue;
         }
         require(gesture.cue === 'Glance' && !image.face &&
@@ -674,6 +731,7 @@ for (const name of ['walk', 'reverse', 'lift', 'plant']) {
         const end = image.width * 260 * 4;
         require(GLib.Bytes.new(base.subarray(end)).equal(pixels.subarray(end)), '转头改变了原步相下身');
         if (key === 5) {
+            facingUser++;
             let changed = 0;
             for (let i = 3; i < end; i += 4)
                 changed += Math.abs(base[i] - pixels[i]) >= 128;
@@ -686,6 +744,9 @@ for (const name of ['walk', 'reverse', 'lift', 'plant']) {
             portraits.add(image.portrait);
         }
     }
+    require(arc.join('') === (name === 'plant' ? '0123210' : '01234543210'), `侧头跳片或折返：${name}`);
+    // 36 拍正视，前后各 3 拍也已就近取到同一步相的最正面头片。
+    require(facingUser === (name === 'plant' ? 0 : 42), `正视停留时长错误：${name}`);
     require(!seq.at(-1).frame.pose.attentive && renderer.prepare(seq.at(-1).frame).portrait === null,
         `走动结束后头片残留：${name}`);
 }
@@ -701,11 +762,14 @@ for (const name of ['page', 'typing']) {
     }) && renderer.prepare(replies[12].frame).face === 'blink' && !seq.at(-1).frame.pose.attentive,
     `忙时没有短暂回应并继续原动作：${name}`);
 }
-const greeting = visit(root, 'greeting').filter(s => s.frame.pose.social.kind === 'Greet');
+const hello = visit(root, 'greeting');
+mergedReplies(hello);
+const greeting = hello.filter(s => s.frame.pose.social.kind === 'Greet');
 const wave = new Set(), centers = [];
 require(greeting.length === 180, '主动招呼时长错误');
 for (const {frame} of greeting) {
     const image = renderer.prepare(frame);
+    frontEyes(image, frame.step, frame.pose.blink);
     const {clip, frame: n} = frame.pose.rest;
     require(frame.feet.x === greeting[0].frame.feet.x && frame.contact === 'Both' &&
         !image.chair && !image.desk && !image.spell && image.index === 0 &&
@@ -726,6 +790,8 @@ const stop = visit(root, 'withdraw').filter(s => s.frame.pose.unfold.clip === 'W
 require(stop.length === 28 && stop[0].frame.pose.unfold.frame === 48 &&
     stop.every(({frame}) => renderer.prepare(frame).portrait === localClips.Wave[frame.pose.unfold.frame - 1]),
 '中断招呼没有从当前手位收回');
+for (const {frame} of stop)
+    frontEyes(renderer.prepare(frame), frame.step, frame.pose.blink);
 
 for (const name of ['focus', 'busy', 'reserve', 'menu', 'blocked']) {
     const seq = visit(root, name);

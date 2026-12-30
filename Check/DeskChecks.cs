@@ -173,17 +173,17 @@ static partial class Checks
 
     private static void DeskGaze()
     {
-        // 桌面只在横向偏移超过 ±.14 后切换眼片。扫过一行、回到行首都要能看出来。
+        // 不只检查连续眼位：扫过一行、回到行首都要能看出方向。
         var read = DeskTrial();
         read.Until(f => f.Pose.Desk.Motion == Scan, 7200, "未开始扫读");
         read.Steps(180);
         for (int line = 0; line < 12; line++)
         {
             read.Steps(8);
-            read.Expect(read.State.Pose.Eyes.X > .14f, "未回到行首");
+            read.Expect(read.State.Pose.Eyes.X > .14f && read.State.Pose.EyeSide == 1, "未回到行首");
             read.Steps(106);
             var pose = read.State.Pose;
-            read.Expect(pose.Eyes.X < -.14f && pose.Head.X < 0 && pose.Head.X > pose.Eyes.X,
+            read.Expect(pose.Eyes.X < -.14f && pose.EyeSide == -1 && pose.Head.X < 0 && pose.Head.X > pose.Eyes.X,
                 "未扫到行末或头随眼神整幅摆动");
             read.Steps(16);
         }

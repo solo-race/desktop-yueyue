@@ -53,11 +53,11 @@ interactions('switch', ['smile', 'nod']);
 // 仅显式选用的定点压力对照，不混入自然行程。均取自上面的真实待机，
 // 首张平视后，重复半闭、闭、半闭、平视、左、右、半闭、平视。
 if (selected.includes('blink')) {
-    const frames = replay(root, deskArea, intervals(0, 232, 2), false);
+    const frames = replay(root, deskArea, intervals(0, 234, 2), false);
     const emit = step => print('blink', JSON.stringify(frames[step / 2 - 1]));
     emit(2);
     for (let i = 0; i < 250; i++) {
-        for (const step of [168, 170, 172, 220, 232, 128, 168, 2])
+        for (const step of [168, 170, 172, 224, 234, 130, 168, 2])
             emit(step);
     }
 }

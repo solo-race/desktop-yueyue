@@ -125,6 +125,8 @@ public sealed partial class Simulation
             nextGentleTap = quietUntil = 0;
             if (!Warning) CancelReaction();
             eyes = head = default;
+            eyeSide = 0;
+            eyeCandidate = default;
         }
         bool sleeping = plan.Intent == Intent.Sleep;
         if (sleeping)

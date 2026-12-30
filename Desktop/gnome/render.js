@@ -44,13 +44,12 @@ function sample({clips, poses}, body, {clip, direction, phase}) {
     return [track[n % track.length], direction * (distance - phase) * STRIDE];
 }
 
-function expression({blink, eyes, attentive}) {
+function expression({blink, eyeSide}) {
     if (blink >= .8)
         return 'blink';
     if (blink >= .3)
         return 'half';
-    const threshold = attentive ? .04 : .14;
-    return eyes.x < -threshold ? 'left' : eyes.x > threshold ? 'right' : '';
+    return eyeSide < 0 ? 'left' : eyeSide > 0 ? 'right' : '';
 }
 
 function headSample(clips, id, {gesture: {cue, amount}, blink}) {

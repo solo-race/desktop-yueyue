@@ -90,8 +90,9 @@ public readonly record struct Tail(
     Vector2 P9, Vector2 P10, Vector2 P11, Vector2 P12,
     Vector2 P13, Vector2 P14, Vector2 P15, Vector2 Heart);
 
-// 眼神和头部朝向是屏幕空间偏移（各轴 -1..1）。Blink 是闭合量，Sit 是屈身量（0..1）。
-public readonly record struct Pose(Expression Expression, bool Attentive, Vector2 Eyes,
+// 眼神和头部朝向是屏幕空间偏移（各轴 -1..1），EyeSide 是稳定后的左、中、右（-1、0、1）。
+// Blink 是闭合量，Sit 是屈身量（0..1）。
+public readonly record struct Pose(Expression Expression, bool Attentive, Vector2 Eyes, int EyeSide,
     Vector2 Head, float Blink, Tail Tail, Travel Travel, float Sit, Rest Rest, Unfold Unfold,
     Desk Desk, DeskExit? DeskExit, Reaction Reaction, GripExit? GripExit, PropExit? PropExit,
     Social Social, HeadGesture Gesture);

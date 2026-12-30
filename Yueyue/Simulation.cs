@@ -24,7 +24,8 @@ public sealed partial class Simulation
     public bool WorkHint { get; set; }
     public Frame State => new(step, feet, velocity, facing, IsSleeping ? Sleeping : activity,
         Progress, OnFloor, Support, plan, fatigue, displeasure, interactions, IsSleeping
-            ? CurrentPose() with { Expression = Expression.Drowsy, Blink = 1, Attentive = false, Eyes = default, Head = default }
+            ? CurrentPose() with { Expression = Expression.Drowsy, Blink = 1, Attentive = false,
+                Eyes = default, EyeSide = 0, Head = default }
             : CurrentPose(), Occupied, hidden);
 
     public Simulation(Workspace workspace, float size, int seed = 27)

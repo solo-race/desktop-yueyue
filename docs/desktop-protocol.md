@@ -56,6 +56,7 @@ GNOME 实机启动时传 `--detect-work --live`；也可单独传 `--detect-work
 
 ## 目光与轻回应
 
+- `pose.eyes` 与 `pose.head` 是连续的屏幕方向偏移。普通睁眼片按 `pose.eyeSide`（左 −1、中 0、右 +1）选取；闭合量 `blink` 达到 0.3、0.8 时分别优先取半闭、闭眼。模拟在横向偏移超过 0.14 时侧视，回到 0.10 内放松，新方向连续三拍才生效。点头、浅笑起落时接正视。不要按 `attentive` 重新划分旧眼位，或在绘制时按收到的帧数延时。
 - `pose.social` 是 `{kind,tick}`，从 0 拍起算。`Approach` 对应逐渐靠近，`Watch` 对应停留；`Acknowledge`、`Nod`、`SoftSmile`、`Glance` 是[轻点回应](companionship.md#她什么时候会注意你)；`Invite`、`Greet` 为主动注视或挥手，对应 `Look / Greeting`。没有时为 `None`。不用它暂停原活动或换掉下述 `reaction`。
 - 头部动作取 `pose.gesture`：`amount` 从 0 到 1，收势时回到 0。`cue=None` 时取普通眼片。正面有 `TiltLeft`、`TiltRight`、`RaiseChin`、`Bow` 和 `SoftSmile`；点头用 `Bow`，不是电脑前的 `reaction.kind="Nod"`。歪头、抬头、浅笑在峰值按 `blink` 选睁眼、半闭或闭眼片。
 - 行走中 `cue=Glance` 时，先按下述 `travel` 与支撑脚选出身体，再在对应的 `Glance:身体图号` 中按幅度取同一步相的头片。不得换脚、镜像或停步。起步时可跨入匀速，余程突然截短时在收步内回正。这和连点才触发的停步回望 `LookBack` 不同。

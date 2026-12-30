@@ -8,6 +8,8 @@ public sealed partial class Simulation
 {
     private const int DrowsyTicks = 2 * Hz;
     private Vector2 eyes, head;
+    private int eyeSide;
+    private (int Side, long Since) eyeCandidate;
     private Unfold unfold;
     private DeskExit? deskExit;
     private PropExit? propExit;
@@ -138,20 +140,38 @@ public sealed partial class Simulation
         // 使用屏幕方向，不随角色翻面而镜像。
         var body = Body;
         bool atDesk = body.Action is Reading or Working;
-        Vector2 gaze = Attentive
-            ? Vector2.Clamp((focus - EyeOrigin) / Size, -Vector2.One, Vector2.One)
+        // 挥手看向屏幕前的人；focus 仍用来判断指针是否移远。收手时让真实轻点优先。
+        bool greeting = Attentive ? lookKind == SocialKind.Greet : unfold.Clip == RestClip.Wave;
+        Vector2 gaze = greeting ? Vector2.Zero
+            // 侧头看人，回正看路。不要在走过落点后继续回盯屏幕上原来的坐标。
+            : Attentive && lookKind == SocialKind.Glance ? new(direction * .45f * (1 - headGesture.Amount), 0)
+            : Attentive ? Vector2.Clamp((focus - EyeOrigin) / Size, -Vector2.One, Vector2.One)
             : activity == Looking ? new(.8f * MathF.Sin(Progress * MathF.Tau), -.2f)
             : activity == Turning && clip == TravelClip.TurnOut ? new(direction * .55f, 0)
             : body.Action == Summoning ? SpellGaze(body.Tick)
             : atDesk ? DeskGaze(SampleDesk(body.Action, body.Tick))
             : body.Action is Furnishing or Clearing ? new(.4f, .55f)
             : body.Action == Stretching ? new(0, -.38f)
-            : new(facing * (activity == Walking ? .45f : .08f), 0);
+            : new(facing * (body.Action == Walking ? .45f : .08f), 0);
         eyes = Vector2.Lerp(eyes, gaze, .45f);
+        TickEyeSide();
         // 桌前主要用眼睛扫读，头只轻轻跟随；留意指针时仍按原幅度转向。
         if (atDesk && !Attentive) gaze.X *= .5f;
         head = Vector2.Lerp(head, gaze, .12f);
         TickTail();
+    }
+
+    // 连续眼位仍先于头部移动。离中线足够远才侧视，回到内圈才放松；
+    // 新方向须连续三拍，不能因同拍松手切换了注意状态，就重新解释上一拍的眼位。
+    private void TickEyeSide()
+    {
+        // 点头和浅笑从正视起落。眼睛先回中，不在起势前短暂瞟到点按的另一侧。
+        bool front = headGesture.Cue is HeadCue.Bow or HeadCue.SoftSmile ||
+            Replying && step - lookBegan < 6 && lookKind is SocialKind.Nod or SocialKind.SoftSmile;
+        int side = front ? 0 : eyes.X * eyeSide > .10f ? eyeSide :
+            Math.Abs(eyes.X) > .14f ? Math.Sign(eyes.X) : 0;
+        if (side != eyeCandidate.Side) eyeCandidate = (side, step);
+        else if (step - eyeCandidate.Since >= 2) eyeSide = side;
     }
 
     // 按住但尚未拎离地面时沿用按下那一刻的身体。Held 仍有自己的计时，
@@ -271,7 +291,7 @@ public sealed partial class Simulation
         if (exit is { Lift.Y: > 0 } lift)
             blink = MathF.Max(blink, lift.Lift.Y * Math.Clamp((5 - Math.Abs(lift.Elapsed - 7)) / 3f, 0, 1));
         Travel travel = action is Walking or Turning ? new(clip, direction, phase) : default;
-        return new(Mood, Attentive, eyes, head, Mood == Drowsy ? .55f + .45f * blink : blink,
+        return new(Mood, Attentive, eyes, eyeSide, head, Mood == Drowsy ? .55f + .45f * blink : blink,
             CurrentTail(), travel, Sit, rest, unfold, SampleDesk(action, tick), exit, CurrentReaction, gripExit, propExit,
             Attentive ? new(lookKind, (int)(step - lookBegan)) : default, headGesture);
     }

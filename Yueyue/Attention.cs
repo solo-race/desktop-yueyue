@@ -7,6 +7,7 @@ public sealed partial class Simulation
 {
     private const int DwellTicks = 21;
     private const int InvitationInterval = 12 * Minute;
+    private const int GlanceLead = 6, GlanceTurn = 18, GlanceHold = 36;
     private readonly Random socialRandom;
     private Vector2 focus;
     private Vector2? stillPoint, cursor;
@@ -108,7 +109,7 @@ public sealed partial class Simulation
         lookUntil = step;
     }
 
-    // 只在本来就有空的决策点抽签。瞥向上次停下来的位置，不设追踪目标；
+    // 只在本来就有空的决策点抽签。记下指针停下的位置，不设追踪目标；
     // 没有回应也不扣好感、不补发，下一次机会留到很久以后。
     private bool TryInvitation()
     {
@@ -132,7 +133,7 @@ public sealed partial class Simulation
         return true;
     }
 
-    // 先看过去，双脚不动。32 是掌心朝前的内侧端点；第二次摆幅稍小。
+    // 先看向用户，双脚不动。32 是掌心朝前的内侧端点；第二次摆幅稍小。
     // 每段首尾各六拍匀加减速，中段每拍一帧。按绝对拍采样，抽帧不重播。
     private Rest Greeting()
     {
@@ -237,7 +238,8 @@ public sealed partial class Simulation
         {
             SocialKind.SoftSmile => Math.Min(102, duration - age),
             SocialKind.Nod => 52,
-            SocialKind.Glance => 50,
+            // 转入到位的那一拍也是正视的第一拍。
+            SocialKind.Glance => GlanceLead + 2 * GlanceTurn + GlanceHold - 1,
             _ => 28
         };
         LookAt(EyeOrigin + new Vector2(2 * (x - feet.X), -.14f * Size), kind, ticks);
@@ -271,11 +273,22 @@ public sealed partial class Simulation
             return;
         }
         long t = step - lookBegan;
-        if (walking && lookKind == SocialKind.Glance && clip is TravelClip.PlantLeft or TravelClip.PlantRight)
-            lookUntil = Math.Min(lookUntil, step + duration - age);
+        if (walking && Attentive && lookKind == SocialKind.Glance)
+        {
+            if (clip is TravelClip.PlantLeft or TravelClip.PlantRight)
+                lookUntil = Math.Min(lookUntil, step + duration - age);
+            // 睁眼时起势。余程短先缩短正视，仍不够时两段缓动重叠，少转一点，不抢拍。
+            static float Ease(long ticks)
+            {
+                float u = Math.Clamp((float)ticks / GlanceTurn, 0, 1);
+                return u * u * (3 - 2 * u);
+            }
+            float turn = Ease(t - GlanceLead) * Ease(lookUntil - step);
+            headGesture = turn > 0 ? new(HeadCue.Glance, turn) : default;
+            return;
+        }
         var cue = Attentive ? lookKind switch
         {
-            SocialKind.Glance when walking && t >= 7 && lookUntil - step >= 12 => HeadCue.Glance,
             _ when walking || duration - age <= 12 => HeadCue.None,
             SocialKind.Nod when t is >= 5 and <= 23 => HeadCue.Bow,
             SocialKind.SoftSmile when t >= 6 && lookUntil - step > 16 => HeadCue.SoftSmile,
@@ -289,7 +302,7 @@ public sealed partial class Simulation
         if (cue == HeadCue.None && headGesture == default) return;
         bool rise = headGesture == default || headGesture.Cue == cue;
         var move = rise ? cue : headGesture.Cue;
-        bool slow = move != HeadCue.Glance && (rise || move == HeadCue.SoftSmile && Replying);
+        bool slow = rise || move == HeadCue.SoftSmile && Replying;
         float rate = slow ? 1f / 16 : 1f / 12;
         float amount = headGesture.Amount + (rise ? rate : -rate);
         headGesture = amount > .001f ? new(move, amount >= .999f ? 1 : amount) : default;
