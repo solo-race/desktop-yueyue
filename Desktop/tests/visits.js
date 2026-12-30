@@ -8,6 +8,7 @@ const area = box(0, 0, 1280, 720);
 const editor = box(490, 86, 710, 576);
 const dialog = box(1040, 330, 220, 290);
 const at = (x, y) => ({x, y});
+const hello = t => at(1090, t < 60 ? 90 : 160);
 const scenes = {
     // 先快速横穿，稍后从右侧缓缓靠近，在角尖外停住。另两段对照正上方和左侧。
     approach: {start: 1, count: 300, cursor: t => {
@@ -20,12 +21,16 @@ const scenes = {
     }},
     left: {start: 120, count: 172, cursor: () => at(422, 446)},
     above: {start: 120, count: 172, cursor: () => at(640, 322)},
-    taps: {start: 1, count: 280, taps: [42, 192]},
+    taps: {start: 146, count: 280, taps: [42, 192]},
     walk: {start: 1350, count: 173, taps: [55]},
+    reverse: {start: 512, count: 173, taps: [55]},
+    lift: {start: 490, count: 118, taps: [36]},
+    plant: {start: 610, count: 118, taps: [36]},
     page: {start: 7740, count: 190, taps: [68]},
     typing: {start: 5940, count: 180, taps: [64], work: true},
     // 两段专注和走动休息均在镜头外真实推进。有人活动，之后没有点击回应。
-    greeting: {start: 224560, count: 480, cursor: t => at(1090, t < 60 ? 90 : 160)},
+    greeting: {start: 224560, count: 480, cursor: hello},
+    withdraw: {start: 224560, count: 380, cursor: t => t < 316 ? hello(t) : at(450, 180)},
     focus: {start: 1, count: 584, focus: t => t < 120 && Math.floor(t / 20) % 2 === 0
         ? box(45, 60, 470, 328) : editor},
     busy: {start: 6040, count: 465, work: true, cursor: t =>

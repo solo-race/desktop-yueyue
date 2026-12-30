@@ -54,7 +54,8 @@ export async function run() {
     await until(() => pet.frame.activity === 'Held', '抓住');
     button(false);
     await until(() => pet.frame.interactions.taps === 1, '轻点');
-    check(['Acknowledge', 'EyeSmile', 'Nod'].includes(pet.frame.pose.social.kind), '未回应轻点');
+    check(['Acknowledge', 'SoftSmile', 'Nod'].includes(pet.frame.pose.social.kind), '未回应轻点');
+    const tapped = pet.frame.step;
     print('Yueyue: dwell, tilt, pick, tap', pet.frame.pose.social.kind);
     move(18, 300);
 
@@ -89,6 +90,24 @@ export async function run() {
         await until(() => scene().protectedAreas.length === 1 && !pet.opacity, 'GTK 弹出菜单保护');
         await command('drop');
         await until(() => !scene().protectedAreas.length, '菜单关闭');
+        // 利用实际让位的路程，不等随机出门。等上次回应冷却后轻点，确认
+        // Shell 真正显示的是迈步当拍的侧头，而不是只在管道里收到一个动作名。
+        await until(() => pet.opacity && pet.frame.step > tapped + 120 &&
+            pet.frame.pose.travel.clip === 'Stride' && pet.frame.velocity.x < 0 &&
+            pet.frame.feet.x - pet.frame.plan.targetX > 120, '左行途中', 15000);
+        body();
+        await until(() => pet.has_pointer, '走路拾取');
+        button(true);
+        await until(() => pet.frame.activity === 'Held', '按住走路姿态');
+        const from = pet.frame.feet.x;
+        button(false);
+        await until(() => pet.frame.pose.gesture.cue === 'Glance' && pet.frame.pose.gesture.amount === 1,
+            '行走侧头');
+        const {index, portrait} = pet._image;
+        check(pet.frame.activity === 'Walking' && pet.frame.feet.x < from &&
+            portrait === host._renderer.atlas.reactions.clips[`Glance:${index}`][4], '侧头时停步或步相不符');
+        print('Yueyue: walking tap, Glance on moving stride', index);
+        move(18, 300);
         await until(() => pet.opacity && pet.frame.footprint.right < 335, '走出焦点窗口', 15000);
         print('Yueyue: pass-through, GTK popover, focus exit');
 
@@ -115,7 +134,7 @@ export async function run() {
         check(!pet.opacity, '过早重现');
         await until(() => pet.opacity, '稳定后恢复');
         const {grabs, releases, lastRelease} = pet.frame.interactions;
-        check(grabs === 2 && releases === 2 && lastRelease === 'Place', '弹窗期间丢失或吞掉松手');
+        check(grabs === 3 && releases === 3 && lastRelease === 'Place', '弹窗期间丢失或吞掉松手');
         host._button.menu.open();
         await until(() => global.stage.is_grabbed && scene().protectedAreas.length === 1, 'Shell 菜单');
         host._button.menu.close();

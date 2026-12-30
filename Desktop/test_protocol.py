@@ -313,7 +313,7 @@ class Protocol(unittest.TestCase):
         self.assertFalse(any(f["pose"]["attentive"] for f in frames[9:]))
         self.assertTrue(all(f["interactions"]["grabs"] == 0 for f in frames))
         tap, = self.replay([request(0, event("Down"), event("Up"))])
-        self.assertIn(tap["pose"]["social"]["kind"], ("Nod", "EyeSmile", "Acknowledge"))
+        self.assertIn(tap["pose"]["social"]["kind"], ("Nod", "SoftSmile", "Acknowledge"))
         self.assertEqual((tap["pose"]["reaction"]["kind"], tap["displeasure"]), ("None", 0))
 
     def test_approach_continues_when_entering_body(self):

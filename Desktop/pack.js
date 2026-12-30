@@ -3,7 +3,7 @@ import Cairo from 'cairo';
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {Atlas, EYES, PLATES, DESK_CROP} from './gnome/atlas.js';
+import {Atlas, EYES, PLATES, DESK_CROP, localTracks, union} from './gnome/atlas.js';
 import {aligned, BLOCK_SIZE} from './gnome/blocks.js';
 
 const [source, destination, portrait, mode] = ARGV;
@@ -47,10 +47,10 @@ function layer(name, eye, plate = false) {
     }
     if (left < 1 || top < 1 || right >= width || bottom >= height)
         throw new Error(`图层超出画布：${name}`);
-    // 正面上方多留到画布顶端；替换头部时不改变身体或鞋底的坐标。
-    if (name === 'travel/0')
-        top = 1;
     let crop = [left - 1, top - 1, right - left + 2, bottom - top + 2];
+    // 只给实际使用手臂或头片的姿态扩透明边，不挪动肩心、尾根和鞋底。
+    if (padding.has(name))
+        crop = union(crop, padding.get(name));
     if (plate) {
         // 三种桌具必须逐像素对齐。640² 扩幅时左、上各补了 104、32 像素。
         const [x, y, w, h] = DESK_CROP;
@@ -135,9 +135,10 @@ function writeBlock(frames) {
 }
 
 function writePoses(out, part, poses) {
-    // 普通姿态另有四张眼片，挣扎的帧间变化也大。缩短这两类的分块读取；
-    // 首屏只需正面，不连带预读左转。其余反应保留较长的复用窗口。
-    const limit = poses[0].eye || part === 'drag' ? 4 : BLOCK_SIZE;
+    // 30 Hz 走路一拍常跨两张底图。侧头又要从每步五档只取其一，故两路都
+    // 用短块，避免每拍冷读几乎用不到的相邻角度。首屏正面仍独立成块。
+    const limit = part === 'travel' || part === 'portrait' ? 2
+        : poses[0].eye || part === 'drag' ? 4 : BLOCK_SIZE;
     const frames = [];
     for (const [i, pose] of poses.entries()) {
         const name = `${part}/${i}`;
@@ -173,6 +174,11 @@ function read(part) {
 }
 
 const travel = read('travel');
+const padding = new Map();
+for (const [, , crop, mark] of localTracks(travel.clips)) {
+    const name = `travel/${mark}`;
+    padding.set(name, padding.has(name) ? union(padding.get(name), crop) : crop);
+}
 const rest = read('rest');
 const gesture = read('gesture');
 const desk = read('desk');

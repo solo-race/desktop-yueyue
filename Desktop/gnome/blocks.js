@@ -88,7 +88,7 @@ async function readBlock({path, length}, cancellable) {
 }
 
 export class Blocks {
-    constructor(directory, blocks, poses, faces) {
+    constructor(directory, blocks, poses, faces, first = 0) {
         this._records = new Map();
         this._faces = faces;
         this._blocks = [];
@@ -96,7 +96,7 @@ export class Blocks {
         for (const [id, entries] of blocks.entries()) {
             if (!Array.isArray(entries) || !entries.length || entries.length > BLOCK_SIZE)
                 throw new Error('动作块帧数不符');
-            const block = {path: `${directory}/${id}.block`, length: 0, id, frames: entries.length};
+            const block = {path: `${directory}/${first + id}.block`, length: 0, id, frames: entries.length};
             this._blocks.push(block);
             for (const [i, [count, ...rect]] of entries.entries()) {
                 const pose = poses[next++];

@@ -187,7 +187,8 @@ static class Demo
             if (f.Pose.Attentive) action += f.Pose.Social.Kind switch
             {
                 SocialKind.Acknowledge => "·眨眼回应", SocialKind.Nod => "·点头回应",
-                SocialKind.EyeSmile => "·眯眼笑", _ => "·注视"
+                SocialKind.SoftSmile => "·浅笑", SocialKind.Glance => "·侧头回应",
+                SocialKind.Greet => "·挥手", _ => "·注视"
             };
             else if (last.Pose.Attentive) action += "·收回目光";
             string mood = f.Pose.Expression switch

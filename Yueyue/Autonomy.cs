@@ -182,6 +182,12 @@ public sealed partial class Simulation
 
     private void Stand(Reason reason)
     {
+        // 缩窗或换地图可在两拍之间直接撤销行程。正面没有对应的步态头片。
+        if (lookKind == SocialKind.Glance || headGesture.Cue == HeadCue.Glance)
+        {
+            lookUntil = step;
+            headGesture = default;
+        }
         velocity = default;
         route = [];
         if (routineRandom is not null && DeskPlan) BeginFreeTime();
@@ -414,12 +420,10 @@ public sealed partial class Simulation
         get
         {
             if (!OnFloor || activity == Held) return Contact.None;
-            var greeting = Inviting && lookKind == SocialKind.Greet ? Greeting() : default;
-            if (activity is Aligning or Departing || unfold.Clip == RestClip.Align || greeting.Clip == RestClip.Align)
+            if (activity is Aligning or Departing || unfold.Clip == RestClip.Align)
             {
                 // 就位前半段抬左脚，后半段抬右脚；包括中途放回地面时的逆放。
-                int frame = unfold.Clip == RestClip.Align ? unfold.Frame :
-                    greeting.Clip == RestClip.Align ? greeting.Frame : SampleRest(activity, age).Frame;
+                int frame = unfold.Clip == RestClip.Align ? unfold.Frame : SampleRest(activity, age).Frame;
                 if (frame % (AlignFrames / 2) == 0) return Contact.Both;
                 return frame < AlignFrames / 2 ? Contact.Right : Contact.Left;
             }

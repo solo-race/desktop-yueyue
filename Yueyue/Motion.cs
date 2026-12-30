@@ -172,7 +172,13 @@ public sealed partial class Simulation
         else
         {
             StopAtEdges();
-            if (!OnFloor || velocity.Y < 0) Begin(Falling);
+            if (!OnFloor || velocity.Y < 0)
+            {
+                // 极轻的手抖没有触发 Detach，但 Cancel 时脚已离地。下落当帧
+                // 就切回正面，不能等下一个 TickPose 才撤掉侧行的头片。
+                headGesture = default;
+                Begin(Falling);
+            }
             else TouchDown();
         }
         // 以恢复后的活动和相位判定打扰，不能在 Held 上抽签。松手后若已经脱离则物理优先。

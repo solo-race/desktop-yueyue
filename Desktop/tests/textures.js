@@ -42,34 +42,61 @@ function readback(context, before, width, height, region, expected) {
 }
 
 // 与计时分开。申请字节含可能取消的预读，装入字节含重复访问，都不是物理磁盘流量。
-function watchBlocks(blocks) {
+function watchBlocks(...streams) {
     let issued = 0, requested = 0, used = 0, loaded = 0;
     const seen = new Set();
-    const request = blocks._request.bind(blocks);
-    const use = blocks._use.bind(blocks);
-    const read = blocks.read.bind(blocks);
-    blocks._request = block => {
-        issued++;
-        requested += block.length * 4;
-        request(block);
-    };
-    blocks._use = (block, bytes) => {
-        seen.add(block);
-        used++;
-        loaded += bytes.length;
-        use(block, bytes);
-    };
-    blocks.read = pose => {
-        if (blocks._records.get(pose).block !== blocks._block)
-            throw new Error('宿主解码时退回了离线同步读取');
-        return read(pose);
-    };
+    for (const blocks of streams) {
+        const request = blocks._request.bind(blocks);
+        const use = blocks._use.bind(blocks);
+        const read = blocks.read.bind(blocks);
+        blocks._request = block => {
+            issued++;
+            requested += block.length * 4;
+            request(block);
+        };
+        blocks._use = (block, bytes) => {
+            seen.add(block);
+            used++;
+            loaded += bytes.length;
+            use(block, bytes);
+        };
+        blocks.read = pose => {
+            if (blocks._records.get(pose).block !== blocks._block)
+                throw new Error('宿主解码时退回了离线同步读取');
+            return read(pose);
+        };
+    }
     return () => print(`${issued} block requests (${requested} B), ${used} consumed (${loaded} B), ${seen.size} distinct`);
+}
+
+// 测量轨迹不混入人为跳帧。只在纹理验收的末尾重放四个实拍，强制让
+// 同一底图从头片直跳袖片再回来；两片既不包含彼此也不共用左上角。
+function* frames(stream) {
+    let smile, wave, blink;
+    for (;;) {
+        const [line] = stream.read_line_utf8(null);
+        if (!line)
+            break;
+        const frame = JSON.parse(line.slice(line.indexOf(' ') + 1));
+        const {gesture, rest} = frame.pose;
+        if (gesture.cue === 'SoftSmile' && gesture.amount === 1)
+            smile = frame;
+        if (rest.clip === 'Wave' && rest.frame === 48)
+            wave = frame;
+        if (rest.clip === 'Wave' && frame.pose.blink >= .8)
+            blink = frame;
+        yield frame;
+    }
+    if (!wave || !smile || !blink)
+        throw new Error('没有取得浅笑、挥手和挥手中眨眼的实际帧');
+    yield* [smile, wave, smile, blink];
 }
 
 export async function verify({sprite, displaySprite}, original, current, trace) {
     const slots = ['chair', 'body', 'desk'].map(name => ({name, actor: sprite(), updates: 0, rewrites: 0}));
     let active, context, report, count = 0, samples = 0, portraits = 0, restored = 0;
+    let sleeves = 0, switched = 0;
+    const isWave = image => current.atlas.reactions.clips.Wave.includes(image.portrait);
     const full = St.ImageContent.prototype.set_bytes;
     const region = Cogl.Texture.prototype.set_region;
     St.ImageContent.prototype.set_bytes = function (...args) {
@@ -86,22 +113,30 @@ export async function verify({sprite, displaySprite}, original, current, trace) 
     };
 
     const stream = new Gio.DataInputStream({base_stream: Gio.File.new_for_path(trace).read(null)});
+    const bodies = current.atlas.blocks, patches = current.atlas.reactions.blocks;
+    let interrupted = false;
     const layers = image => {
         const props = image.remains ?? image;
         return [props.chair, image, props.desk?.layer];
     };
-    for (;;) {
-        const [line] = stream.read_line_utf8(null);
-        if (!line)
-            break;
-        const frame = JSON.parse(line.slice(line.indexOf(' ') + 1));
+    for (const frame of frames(stream)) {
         if (count === 0) {
             // 在首块异步完成之前暂停，再原地恢复：不能装入或投递那次旧请求。
             const canceled = current.prepareAsync(frame);
             current.cancel();
             if (await canceled !== null)
                 throw new Error('未丢弃暂停前的旧请求');
-            report = watchBlocks(current.atlas.blocks);
+            report = watchBlocks(bodies, patches);
+        }
+        if (!interrupted && frame.pose.gesture.cue === 'Glance' && frame.pose.gesture.amount > .1) {
+            // 先取消首次真实侧头的异步读取，再从同一拍恢复，不能交付半张图。
+            const canceled = current.prepareAsync(frame);
+            if (!patches._pending)
+                throw new Error('侧头时未立即读取头部');
+            current.cancel();
+            if (await canceled !== null || bodies._pending || patches._pending)
+                throw new Error('暂停没有同时撤销步态和侧头读取');
+            interrupted = true;
         }
         const before = original.prepare(frame);
         const after = await current.prepareAsync(frame);
@@ -132,9 +167,14 @@ export async function verify({sprite, displaySprite}, original, current, trace) 
                 let sample = (whole ? ++slot.rewrites : ++slot.updates) <= 12;
                 if (image.surface?.base === last.surface?.base &&
                     (image.portrait != null || last.portrait != null)) {
-                    if (whole || w !== 208 || h !== 240)
-                        throw new Error('歪头和回正都必须覆盖整个头部局部区，不能重写下身');
-                    sample = image.portrait != null ? ++portraits <= 8 : ++restored <= 5;
+                    const arm = isWave(image) || isWave(last);
+                    const jump = image.portrait !== null && last.portrait !== null && isWave(image) !== isWave(last);
+                    const [width, height] = jump ? [272, 360] : arm ? [256, 274] :
+                        [208, image.index === 0 ? 240 : 260];
+                    if (whole || w !== width || h !== height)
+                        throw new Error(`换片未按新旧裁幅并集上传：${count} / ${w}×${h}`);
+                    sample = jump ? ++switched <= 3 : arm ? ++sleeves <= 8 :
+                        image.portrait != null ? ++portraits <= 8 : ++restored <= 5;
                 }
                 if (sample) {
                     readback(context, slot.bytes, image.width, image.height, slot.region, expected.pixels);
@@ -159,10 +199,13 @@ export async function verify({sprite, displaySprite}, original, current, trace) 
     Cogl.Texture.prototype.set_region = region;
     for (const slot of slots)
         slot.actor.destroy();
-    if (!portraits || !restored || slots[1].updates <= portraits + restored ||
+    if (!portraits || !restored || !sleeves || !interrupted || switched < 3 ||
+        slots[1].updates <= portraits + restored + sleeves + switched ||
         !slots[2].updates || slots.some(slot => !slot.rewrites))
-        throw new Error('未覆盖眼睛、头部、回正、桌前局部上传或同尺寸纹理复用');
+        throw new Error('未覆盖眼睛、头部、挥手、回正、换片、桌前局部上传或同尺寸纹理复用');
     report();
-    print(`${count} frames, ${slots[1].updates} face (${portraits} head, ${restored} restore), ${slots[2].updates} contact updates, ` +
+    print(`${count - 4} frames + 4 jumps, ${slots[1].updates} local (${portraits} head, ${restored} restore, ` +
+        `${sleeves} sleeve, ${switched} head/sleeve), ` +
+        `${slots[2].updates} contact updates, ` +
         `${slots.map(slot => slot.rewrites).join('/')} rewrites, ${samples} native readbacks match`);
 }

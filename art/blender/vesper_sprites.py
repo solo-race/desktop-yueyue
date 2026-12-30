@@ -38,7 +38,7 @@ def holds(part, clips, params):
     return {}
 
 
-def render(part, out, reuse, reuse_sit, actor, mode, sample, *paths):
+def render(part, out, reuse, carry, actor, mode, sample, *paths):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from build import PINS, require_background
     require_background()
@@ -54,13 +54,13 @@ def render(part, out, reuse, reuse_sit, actor, mode, sample, *paths):
         from vesper.desk_check import check
         print(json.dumps(check(inputs)), flush=True)
         return
-    sit = Path(reuse_sit) if reuse_sit else None
+    carried = Path(carry) if carry else None
     # A resumed partial export must use the same set of carried-over keys.
-    records = [sit / 'progress.jsonl', sit / 'motion.json'] if sit else []
+    records = [carried / 'progress.jsonl', carried / 'motion.json'] if carried else []
     signature = atlas.signature_for(json.dumps([part, sources, mode], sort_keys=True), *records)
     layers = None
     if part == 'rest':
-        clips, params, draw, layers = desktop.rest(inputs, Path(out), sit)
+        clips, params, draw, layers = desktop.rest(inputs, Path(out), carried)
     elif part == 'desk':
         from vesper.desk import sprites
         clips, params, draw, layers = sprites(inputs, Path(out))
@@ -68,7 +68,7 @@ def render(part, out, reuse, reuse_sit, actor, mode, sample, *paths):
         clips, params, draw = desktop.gesture(inputs, Path(out))
     elif part == 'portrait':
         from vesper import portrait
-        clips, params, draw = portrait.sprites(inputs['vesper-yueyue'], Path(out))
+        clips, params, draw = portrait.sprites(inputs['vesper-yueyue'], Path(out), carried)
         if sample:
             portrait.sample(Path(out), clips, params, draw, sample == 'control')
             return
@@ -93,13 +93,16 @@ def main():
     parser.add_argument('--out', type=Path, help='local/output 下的新目录')
     parser.add_argument('--reuse', type=Path, help='同配方中断后，从原目录核验并复制完整姿态')
     parser.add_argument('--reuse-sit', type=Path, help='仅 rest：从完整起坐目录核验复用椅子和第 7–79 帧')
+    parser.add_argument('--reuse-front', type=Path, help='仅 portrait：复用完整 4D 局部目录中的歪头、抬头和点头')
     parser.add_argument('--no-holds', action='store_true', help='保持段也逐张独立渲染，供 4D 对照')
     parser.add_argument('--sample-holds', action='store_true', help='仅导出保持段及其来源，不能打包或续算')
-    parser.add_argument('--sample-portrait', choices=('slots', 'control'), help='仅导出头部极姿的局部或整幅对照')
+    parser.add_argument('--sample-portrait', choices=('slots', 'control'), help='仅导出浅笑、挥手和回头的局部或整幅对照')
     parser.add_argument('--blender', default='blender')
     args = parser.parse_args()
     if args.part == 'portrait' and (not args.profile or args.no_holds):
-        parser.error('portrait 只补拍 4D 正面局部，需要 --profile，不设保持段')
+        parser.error('portrait 只补拍 4D 局部，需要 --profile，不设保持段')
+    if args.reuse_front and (args.part != 'portrait' or args.sample_portrait):
+        parser.error('--reuse-front 只适用于正式 portrait')
     if args.sample_portrait and (args.part != 'portrait' or not args.out or args.reuse):
         parser.error('--sample-portrait 需要 portrait 和独立 --out，不支持续算')
     if args.sample_holds and (args.part not in ('gesture', 'rest', 'desk') or not args.profile
@@ -126,19 +129,20 @@ def main():
     if args.reuse_sit and args.part != 'rest':
         parser.error('--reuse-sit 只适用于 rest')
     reuse = args.reuse and args.reuse.resolve()
-    reuse_sit = args.reuse_sit and args.reuse_sit.resolve()
-    for path in (reuse, reuse_sit):
+    carry = (args.reuse_sit or args.reuse_front)
+    carry = carry and carry.resolve()
+    for path in (reuse, carry):
         if not path:
             continue
         if (not path.is_relative_to(root) or out.is_relative_to(path)
                 or not (path / 'progress.jsonl').is_file() or (path / 'progress.jsonl').is_symlink()):
             parser.error('请从 local/output 下独立的、包含进度记录的目录复用')
-    if reuse_sit:
-        for name in ('motion.json', 'chair.png'):
-            path = reuse_sit / name
+    if carry:
+        for name in (('motion.json', 'chair.png') if args.reuse_sit else ('motion.json',)):
+            path = carry / name
             if not path.is_file() or path.is_symlink():
-                parser.error(f'复用顺裙需要常规文件：{path}')
-    subprocess.run([*cmd, args.part, out, reuse or '', reuse_sit or '', actor, mode,
+                parser.error(f'局部复用需要常规文件：{path}')
+    subprocess.run([*cmd, args.part, out, reuse or '', carry or '', actor, mode,
                     'sample' if args.sample_holds else args.sample_portrait or '', *inputs.values()], check=True)
     print(f'本地桌宠动作：{out}')
 

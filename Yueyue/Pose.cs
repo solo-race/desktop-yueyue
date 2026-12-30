@@ -91,12 +91,14 @@ public sealed partial class Simulation
     {
         if (propExit is { } props)
             propExit = props.Elapsed + 1 < ScatterTicks ? props with { Elapsed = props.Elapsed + 1 } : null;
-        bool follow = activity == Held && (deskExit != null || LeavingWithoutReach);
+        bool follow = activity == Held && (deskExit != null || LeavingWithoutReach || unfold.Clip == RestClip.Wave);
         // 点触前原路收手，点触后顺势放下。桌前 22+8 拍；普通坐姿最多 18+12 拍。
         unfold = unfold.Clip switch
         {
             _ when deskExit is { Source: Stretching } stretch => LowerArms(stretch),
             _ when deskExit is { Source: Reading or Working } seat => RiseFromDesk(seat.Elapsed + 1),
+            // 从掌心的当前位置收手，最后八帧放缓，不换脚、不转身。
+            RestClip.Wave when unfold.Frame > 1 => new(RestClip.Wave, unfold.Frame - (unfold.Frame > 8 ? 2 : 1)),
             RestClip.Summon when unfold.Frame is > 1 and < 19 => new(RestClip.Summon, unfold.Frame - 1),
             RestClip.Summon when unfold.Frame is >= 19 and < HandFrames - 1 => new(RestClip.Summon, unfold.Frame + 1),
             RestClip.Summon => new(RestClip.Align, AlignFrames),
@@ -256,7 +258,9 @@ public sealed partial class Simulation
 
     private Pose CurrentPose()
     {
-        float blink = MathF.Max(ReplyBlink(), 1 - MathF.Abs(step % 229 - 170) / 5f);
+        float blink = ReplyBlink();
+        if (!Replying || lookKind is not (SocialKind.SoftSmile or SocialKind.Glance))
+            blink = MathF.Max(blink, 1 - MathF.Abs(step % 229 - 170) / 5f);
         var (action, tick, phase) = Body;
         var rest = Inviting && lookKind == SocialKind.Greet ? Greeting() : SampleRest(action, tick);
         // 顺裙松手时原片也有一次眨眼；和自主眨眼取较深的一次，不覆盖坐稳后的困倦。

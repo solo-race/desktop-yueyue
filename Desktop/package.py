@@ -33,7 +33,7 @@ PARTS = {
     "gesture": (29, ACTOR),
     "desk": (296, ACTOR + PROPS + ("vesper-sit",)),
     **REACTIONS,
-    "portrait": (36, ACTOR),
+    "portrait": (1600, ACTOR),
 }
 
 
@@ -73,6 +73,8 @@ def verify(sprites, portrait=None):
                     or any(set(clips[side]) != {"TurnIn", "TurnOut", "Lift", "Stride", "PlantLeft", "PlantRight"}
                            for side in ("-1", "1"))):
                 raise ValueError("步态片段不符")
+            walking = {i for side in ("-1", "1") for clip in ("Lift", "Stride", "PlantLeft", "PlantRight")
+                       for i in clips[side][clip]}
         elif name == "rest":
             fields.add("chair")
             if set(clips) != {"Align", "Sit"}:
@@ -91,8 +93,9 @@ def verify(sprites, portrait=None):
             for plate, digest in desk["sha256"].items():
                 verify_layer(folder / f"{plate}.png", digest)
         elif name == "portrait":
-            if set(clips) != {"TiltLeft", "TiltRight", "RaiseChin", "Bow", "EyeSmile"}:
-                raise ValueError("头部片段不符")
+            if set(clips) != {"TiltLeft", "TiltRight", "RaiseChin", "Bow", "SoftSmile", "Wave",
+                              *(f"Glance:{i}" for i in walking)}:
+                raise ValueError("局部动作与站姿或行走步相不符")
         elif set(clips) != {"Summon"}:
             raise ValueError("点触片段不符")
         if set(manifest) != fields or len(manifest["poses"]) != count:
@@ -117,8 +120,14 @@ def verify_poses(name, sprites, poses):
             record, seal = json.loads(f.readline())
             if set(pose) != fields or ("contact" in fields and not isinstance(pose["contact"], bool)):
                 raise ValueError(f"第 {i} 组动作坐标字段不符")
-            if name == "portrait" and (pose["border"] != [80, 0, 272, 288] or pose["crop"] != [112, 0, 208, 240]):
-                raise ValueError(f"第 {i} 组头部局部片或余量不符")
+            if name == "portrait":
+                # 站姿头部 42 张、挥手 48 张，之后每个行走底图各五档转头。
+                if 42 <= i < 90:
+                    border, crop = [80, 80, 352, 336], [128, 120, 256, 240]
+                else:
+                    border, crop = [80, 0, 272, 288], [112, 0, 208, 240 if i < 42 else 260]
+                if pose["border"] != border or pose["crop"] != crop:
+                    raise ValueError(f"第 {i} 组局部片或余量不符")
             digest = hashlib.sha256(json.dumps([i, pose], sort_keys=True).encode())
             suffixes = [""] if "eye" not in fields else ["", "-half", "-blink", "-left", "-right"]
             if pose.get("contact"):
@@ -137,7 +146,7 @@ def main():
     parser = argparse.ArgumentParser(description="构建本地月月 GNOME Shell 扩展，不安装或更改桌面设置。")
     parser.add_argument("--sprites", type=Path, default=OUTPUT / "vesper-motion/layers",
                         help="4D 导出：travel、rest、gesture、desk、fold、walk、read、work、drag、portrait")
-    parser.add_argument("--portrait", type=Path, help="独立补拍的头部目录，默认使用 --sprites 下的 portrait")
+    parser.add_argument("--portrait", type=Path, help="独立补拍的头部和挥手目录，默认使用 --sprites 下的 portrait")
     parser.add_argument("--out", type=Path, default=OUTPUT / "ubuntu-motion", help="local/output 下的新目录")
     parser.add_argument("--unpacked", action="store_true", help="直接生成扩展目录，不创建 ZIP")
     parser.add_argument("--raw", action="store_true", help="回退到完整 RGBA 映射和整幅纹理上传")

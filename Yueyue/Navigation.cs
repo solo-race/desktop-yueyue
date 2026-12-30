@@ -45,7 +45,9 @@ public sealed partial class Simulation
     // 可指定一个希望到达的位置。被挡住时实际终点是可达域内离它最近的点。
     public bool TryWalkTo(Vector2 desired)
     {
-        if (map is null || activity is not (Idle or Looking) || plan.Intent is Intent.Read or Intent.Work)
+        // 正面挥手片不能贴到起步转身上。让这一次招呼和收袖完成后再出发。
+        if (map is null || activity is not (Idle or Looking) || plan.Intent is Intent.Read or Intent.Work ||
+            Inviting && lookKind == SocialKind.Greet || unfold.Clip == RestClip.Wave)
             return false;
         return StartRoute(map.Route(feet, desired), Reason.Wander);
     }

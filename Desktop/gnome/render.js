@@ -53,16 +53,16 @@ function expression({blink, eyes, attentive}) {
     return eyes.x < -threshold ? 'left' : eyes.x > threshold ? 'right' : '';
 }
 
-function headSample(clips, {gesture: {cue, amount}, blink}) {
+function headSample(clips, id, {gesture: {cue, amount}, blink}) {
     if (cue === 'None')
         return null;
-    const track = clips[cue];
-    // 点头和眼笑自带眼睑。抬头、歪头到位后另有半闭和全闭两张，
-    // 不把正面眼片贴在转过的脸上。零幅度仍用原站姿的普通眼片。
-    const observe = cue !== 'Bow' && cue !== 'EyeSmile';
-    const peak = track.length - (observe ? 2 : 0);
+    // 先选准支撑脚，再取这一拍的转头片。不能重算相位或借用相邻步的肩膀。
+    const track = clips[cue === 'Glance' ? `Glance:${id}` : cue];
+    // 抬头、歪头、浅笑到位后另有半闭和全闭两张；浅笑眨眼时嘴角不动。
+    const lids = cue !== 'Bow' && cue !== 'Glance';
+    const peak = track.length - (lids ? 2 : 0);
     let n = Math.round(amount * peak);
-    if (observe && n === peak)
+    if (lids && n === peak)
         n += blink >= .8 ? 2 : blink >= .3 ? 1 : 0;
     return n ? track[n - 1] : null;
 }
@@ -204,8 +204,11 @@ export class Renderer {
             : gesture === null ? sample(layer, body, grip?.travel ?? travel) : [gesture, 0];
         const index = reacting ? this.atlas.poses.length + id : id;
         const pose = layer.poses[id];
-        const portrait = index === this.atlas.clips.Front[0] ? headSample(this.atlas.reactions.clips, frame.pose) : null;
-        const face = reacting || portrait !== null ? '' : expression(frame.pose);
+        const wave = body.clip === 'Wave';
+        const local = this.atlas.reactions.clips;
+        const portrait = reacting ? null : wave ? local.Wave[body.frame - 1]
+            : headSample(local, id, frame.pose);
+        const face = reacting || portrait !== null && !wave ? '' : expression(frame.pose);
         // 读书与点头沿用当拍的指腹遮挡；只有撤手扶桌改用新手势的接触裁片。
         const patch = reacting && reacting.kind !== 'HandsOff' && gesture !== null
             ? this.atlas.poses[gesture].patch : pose.patch;
@@ -214,13 +217,14 @@ export class Renderer {
 
     async prepareAsync(frame) {
         const selected = this._select(frame);
-        if (this.atlas.blocks && !await this.atlas.ready(selected.pose, selected.portrait))
+        if (this.atlas.blocks && !await this.atlas.ready(selected))
             return null;
         return this.prepare(frame, selected);
     }
 
     cancel() {
         this.atlas.blocks?.cancel();
+        this.atlas.reactions.blocks?.cancel();
     }
 
     prepare(frame, selected = this._select(frame)) {
@@ -232,7 +236,8 @@ export class Renderer {
         const fy = frame.feet.y - top;
         const land = frame.activity === 'Landing' ? Math.sin(Math.PI * frame.progress) : 0;
         // 转身时逐渐收住呼吸缩放，不让坐面和裙摆相对滑动。
-        const free = body.clip === 'None' ? 1 : body.clip === 'Align' ? 1 - body.frame / 12 : 0;
+        const standing = body.clip === 'None' || body.clip === 'Wave';
+        const free = standing ? 1 : body.clip === 'Align' ? 1 - body.frame / 12 : 0;
         const breath = free * .004 * Math.sin(frame.step * 2 * Math.PI / 218);
         const sy = PX * (1 + breath - .035 * land);
         // 肩心是拎起时的转轴。把裁片左上角也转到新位置，Clutter 和 Cairo
@@ -269,8 +274,10 @@ export class Renderer {
         this._desk = desk;
 
         const boxes = [];
-        const head = portrait === null ? null : this.atlas.reactions.poses[portrait];
-        const bands = head ? [...head.boxes, ...pose.boxes.filter(([, y]) => y >= head.crop[3])] : pose.boxes;
+        // 以整行交替。挥手片从肩侧开始，上面的头部和下面的裙摆都属于原站姿。
+        const local = portrait === null ? null : this.atlas.reactions.poses[portrait];
+        const bands = local ? [...local.boxes, ...pose.boxes.filter(([, y]) =>
+            y < local.crop[1] || y >= local.crop[1] + local.crop[3])] : pose.boxes;
         for (const [u, v, w, h] of bands) {
             // 身体中间的拾取带（原图 x=152–280）避开了右侧屏幕。
             // 桌沿和物品从 y=348 起，接触裁片从 304 起。保留头、上身和腰心。
@@ -297,7 +304,7 @@ export class Renderer {
         // 起坐时骨盆向椅背移动，不能把这段侧向偏移再加给贴着桌边的心尖。
         // 尾根跟随贴图，末端保留模拟的横向余量和至少 13 像素的离地余量。
         const tail = frame.pose.tail;
-        const rootShift = body.clip === 'None' && !angle ? 0 : x(tx, ty) - fx;
+        const rootShift = standing && !angle ? 0 : x(tx, ty) - fx;
         const rootY = y(tx, ty) - tail.root.y;
         const tailY = Math.min(rootY, fy - 13 - tail.heart.y);
         const bodyFrame = reacting ? null : this.atlas.frame(id, face, portrait);

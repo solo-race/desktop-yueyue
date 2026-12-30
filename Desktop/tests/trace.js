@@ -28,7 +28,8 @@ function interactions(name, scenes) {
 
 window('idle', 0, 484);
 if (want('social')) {
-    for (const name of ['approach', 'left', 'above', 'taps', 'walk', 'page', 'typing', 'greeting', 'busy', 'reserve']) {
+    for (const name of ['approach', 'left', 'above', 'taps', 'walk', 'reverse', 'lift', 'plant',
+        'page', 'typing', 'greeting', 'withdraw', 'busy', 'reserve']) {
         for (const {frame, visible} of visit(root, name)) {
             if (visible && frame.step % 2 === 0)
                 print('social', JSON.stringify(frame));

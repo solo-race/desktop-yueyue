@@ -63,6 +63,11 @@ function inside(rect, [left, top, width, height]) {
         left <= x && top <= y && x + w <= left + width && y + h <= top + height;
 }
 
+export function union([x, y, w, h], [u, v, width, height]) {
+    const l = Math.min(x, u), t = Math.min(y, v);
+    return [l, t, Math.max(x + w, u + width) - l, Math.max(y + h, v + height) - t];
+}
+
 function point([x, y]) {
     return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < 432 && y >= 0 && y < 576;
 }
@@ -108,9 +113,23 @@ function checkDesk({crop, slide, legs, rail, top, book, computer}) {
         throw new Error('桌具裁幅或投影锚点不符');
 }
 
+// 名称、局部帧数、替换范围和承接它的普通姿态。进出步的共用端点只补一次，
+// 不能把匀速的 72 拍当作全部步相，也不能让另一侧的发梢盖到这边的肩膀上。
+export function* localTracks(clips) {
+    const front = clips.Front[0];
+    for (const name of ['TiltLeft', 'TiltRight', 'RaiseChin', 'Bow', 'SoftSmile'])
+        yield [name, name === 'SoftSmile' ? 10 : 8, [112, 0, 208, 240], front];
+    yield ['Wave', 48, [128, 120, 256, 240], front];
+    for (const side of [-1, 1]) {
+        const {Lift, Stride, PlantLeft, PlantRight} = clips[side];
+        for (const id of new Set([...Lift, ...Stride, ...PlantLeft, ...PlantRight]))
+            yield [`Glance:${id}`, 5, [112, 0, 208, 260], id];
+    }
+}
+
 // Blender 按第一次出现的顺序编号，停顿和共用的接缝可回指，不能跳号。
 // 只有真实步幅带相位，只有手掌扶桌时替换同拍的普通接触片。
-function checkReactions({clips, poses}) {
+function checkReactions({clips, poses}, atlas) {
     let next = 0, count = 0;
     function track(name, length) {
         const frames = clips[name];
@@ -167,18 +186,20 @@ function checkReactions({clips, poses}) {
     const release = track('Release', 12);
     if (release[0] !== limp[22] || release.at(-1) !== tug[0])
         throw new Error('松手与脱力或站姿接缝不符');
-    // 末尾只存正面从角尖到肩膀的替换片，不是可独立播放的全身反应。
-    for (const name of ['TiltLeft', 'TiltRight', 'RaiseChin', 'Bow', 'EyeSmile']) {
+    // 末尾的局部片不是可独立播放的全身反应。只有挥手保留底图的眼片。
+    for (const [name, length, crop, mark] of localTracks(atlas.clips)) {
         const ids = clips[name];
-        if (!Array.isArray(ids) || ids.length !== (name === 'EyeSmile' ? 4 : 8))
-            throw new Error(`头部动作长度不符：${name}`);
+        const body = atlas.poses[mark];
+        if (!Array.isArray(ids) || ids.length !== length || !inside(crop, body.crop) ||
+            (name !== 'Wave' && !inside([...body.eye, 128, 80], crop)))
+            throw new Error(`局部动作长度或底图不符：${name}`);
         count++;
         for (const id of ids) {
             const p = poses[id];
             if (id !== next++ || !p || p.eye !== undefined || p.contact !== undefined ||
-                p.crop.length !== 4 || [112, 0, 208, 240].some((n, i) => p.crop[i] !== n) ||
+                p.crop.length !== 4 || crop.some((n, i) => p.crop[i] !== n) ||
                 !p.boxes.length || !p.boxes.every(box => inside(box, p.crop)))
-                throw new Error(`头部动作裁幅或拾取带不符：${name}/${id}`);
+                throw new Error(`局部动作裁幅或拾取带不符：${name}/${id}`);
         }
     }
     if (Object.keys(clips).length !== count || !Array.isArray(poses) || poses.length !== next)
@@ -186,8 +207,8 @@ function checkReactions({clips, poses}) {
 }
 
 class Reactions {
-    constructor(directory, data, compact) {
-        checkReactions(data);
+    constructor(directory, data, compact, atlas) {
+        checkReactions(data, atlas);
         this.clips = data.clips;
         this.poses = data.poses;
         let offset = 0;
@@ -263,27 +284,27 @@ export class Atlas {
         this.desk = desk;
         this.clips = clips;
         this.poses = poses;
-        this.reactions = new Reactions(directory, reactions, !!blocks);
-        const head = reactions.poses[reactions.clips.TiltLeft[0]];
-        const front = poses[clips.Front[0]];
-        if (!inside(head.crop, front.crop) || !inside([...front.eye, 128, 80], head.crop))
-            throw new Error('头部动作与正面、眼片裁幅不符');
+        this.reactions = new Reactions(directory, reactions, !!blocks, this);
         if (blocks) {
-            this.blocks = new Blocks(directory, blocks, [...poses, ...reactions.poses], EYES.length);
-            this.reactions.blocks = this.blocks;
+            // 两个图集各自分块。侧头时别让头片挤掉刚解过的步态块和下一步预读。
+            let n = 0;
+            const split = blocks.findIndex(entries => (n += entries.length) >= poses.length) + 1;
+            if (n !== poses.length)
+                throw new Error('身体与反应的分块边界不符');
+            this.blocks = new Blocks(directory, blocks.slice(0, split), poses, EYES.length);
+            this.reactions.blocks = new Blocks(directory, blocks.slice(split), reactions.poses, EYES.length, split);
         }
     }
 
-    // 正面底图与头部分属两块。冷跳转也先留住底图，再换到局部块；
-    // 后续每次歪头和回正都复用它，不在 Shell 主线程同步读另一块。
-    async ready(pose, portrait) {
-        if (this.poses[this._lastIndex] !== pose) {
-            if (!await this.blocks.load(pose))
-                return false;
-            if (portrait !== null)
-                this.frame(this.clips.Front[0], '');
-        }
-        return portrait === null || this.blocks.load(this.reactions.poses[portrait]);
+    // 一拍仍只交付一张图。冷跳转同时读本步的身体和头片，缺任一块都不换图。
+    async ready({pose, reacting, portrait}) {
+        if (reacting)
+            return this.reactions.blocks.load(pose);
+        const base = this.blocks.load(pose);
+        if (portrait === null)
+            return base;
+        const [body, patch] = await Promise.all([base, this.reactions.blocks.load(this.reactions.poses[portrait])]);
+        return body && patch;
     }
 
     frame(index, face, portrait = null) {
@@ -298,24 +319,39 @@ export class Atlas {
             this._lastIndex = index;
             this._lastFace = null;
         }
-        const key = portrait ?? face;
-        if (key !== this._lastFace) {
-            const {pixels, eyes} = this._body;
-            let rect = this._body.rect;
+        if (face !== this._lastFace || portrait !== this._lastPortrait) {
+            const {pixels, eyes, rect} = this._body;
             let patch;
-            if (portrait !== null) {
-                const [u, v, width, height] = this.reactions.poses[portrait].crop;
-                rect = [u - x, v - y, width, height];
-                const tile = this.reactions.image(portrait);
-                patch = this.blocks ? tile : tile.get_data();
-            } else if (face) {
+            if (face) {
                 const n = EYES.indexOf(face);
                 const len = rect[2] * rect[3] * 4;
                 patch = eyes ? eyes.subarray(n * len, (n + 1) * len)
                     : GLib.Bytes.new_from_bytes(this._bytes, offset + size + n * PATCH, PATCH).get_data();
             }
-            this._frame = new Surface(pixels, w, rect, patch);
-            this._lastFace = key;
+            if (portrait === null) {
+                this._frame = new Surface(pixels, w, rect, patch);
+            } else {
+                const [u, v, width, height] = this.reactions.poses[portrait].crop;
+                const slot = [u - x, v - y, width, height];
+                const tile = this.reactions.image(portrait);
+                const local = this.blocks ? tile : tile.get_data();
+                if (this.reactions.clips.Wave.includes(portrait)) {
+                    // 掌心与眼区同高但不挡眼。保留原正面整块眼区，再换眼神；
+                    // 压缩版眼片只存差异，并不包含与手臂裁幅重叠的全部像素。
+                    const eye = [ex - x, ey - y, 128, 80];
+                    const area = union(slot, eye);
+                    const data = new Surface(pixels, w, area).region;
+                    stamp(data, area, slot, local);
+                    stamp(data, area, eye, new Surface(pixels, w, eye).region);
+                    if (patch)
+                        stamp(data, area, rect, patch);
+                    this._frame = new Surface(pixels, w, area, data);
+                } else {
+                    this._frame = new Surface(pixels, w, slot, local);
+                }
+            }
+            this._lastFace = face;
+            this._lastPortrait = portrait;
         }
         return this._frame;
     }
@@ -325,10 +361,16 @@ export class Atlas {
     }
 
     reaction(index) {
-        // 眼片是动作块的只读视图。进入自带表情的反应时不再挂着上一块。
+        // 进入自带表情的反应时放掉上次装配的身体。
         this._body = this._frame = this._lastIndex = undefined;
         return this.reactions.image(index);
     }
+}
+
+function stamp(target, [left, top, stride], [x, y, w, h], patch) {
+    for (let row = 0; row < h; row++)
+        target.set(patch.subarray(row * w * 4, (row + 1) * w * 4),
+            ((y - top + row) * stride + x - left) * 4);
 }
 
 // 底图始终只读。换姿态整张上传或离屏取样才装配全图。
@@ -340,11 +382,12 @@ export class Surface {
         this.patch = patch;
     }
 
-    // 眼片包含在头片内。歪头后交还给眼片的那一拍要连旧发梢、角尖一起还原。
+    // 跳帧时可能从挥手直达歪头。新旧局部不一定嵌套，要连旧发梢和袖口一起还原。
     update(previous) {
         if (this.base !== previous?.base)
             return null;
-        return inside(previous.rect, this.rect) ? this : new Surface(this.pixels, this.stride, previous.rect);
+        return inside(previous.rect, this.rect) ? this
+            : new Surface(this.pixels, this.stride, union(previous.rect, this.rect));
     }
 
     // 换回平视时也必须写回整个并集，不能只清除上一张的不透明像素。
@@ -365,11 +408,8 @@ export class Surface {
         if (!this.patch)
             return this.base;
         if (!this._pixels) {
-            const [x, y, w, h] = this.rect;
             const pixels = this.base instanceof Uint8Array ? this.base.slice() : this.base.get_data();
-            for (let row = 0; row < h; row++)
-                pixels.set(this.patch.subarray(row * w * 4, (row + 1) * w * 4),
-                    ((y + row) * this.stride + x) * 4);
+            stamp(pixels, [0, 0, this.stride], this.rect, this.patch);
             this._pixels = pixels;
         }
         return this._pixels;

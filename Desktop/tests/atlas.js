@@ -38,6 +38,64 @@ for (const [a, b, faces] of [[original, current, ['', ...EYES]], [original.react
     }
 }
 
+// 从原 RGBA 独立拷贝到真实底图，不走 Surface 的装配逻辑。转头要对准本步，
+// 挥手时眼片与袖片部分重叠；连没有瞳孔偏移的平视也要保留原眼区。
+const layers = count;
+const bytes = pixels => pixels instanceof Uint8Array ? pixels : pixels.get_data();
+const front = motion.clips.Front[0];
+const firstLocal = motion.reactions.clips.TiltLeft[0];
+for (const [name, frames] of Object.entries(motion.reactions.clips)) {
+    if (frames[0] < firstLocal)
+        continue;
+    const wave = name === 'Wave';
+    const mark = name.startsWith('Glance:') ? Number(name.split(':')[1]) : front;
+    const {crop: [left, top, stride], eye: [ex, ey]} = motion.poses[mark];
+    for (const id of frames) {
+        const [x, y, w, h] = motion.reactions.poses[id].crop;
+        const tile = bytes(original.reaction(id));
+        for (const face of wave ? ['', ...EYES] : ['']) {
+            const base = bytes(original.image(mark, face));
+            const expected = base.slice();
+            for (let row = 0; row < h; row++) {
+                const start = ((y + row - top) * stride + x - left) * 4;
+                expected.set(tile.subarray(row * w * 4, (row + 1) * w * 4), start);
+                if (wave && y + row >= ey && y + row < ey + 80) {
+                    const eye = start + (ex - x) * 4;
+                    expected.set(base.subarray(eye, eye + 128 * 4), eye);
+                }
+            }
+            compare(expected, current.frame(mark, face, id).pixels, `局部 ${name} / ${id} / ${face}`);
+        }
+    }
+}
+
+// 30 Hz 的匀速行程常跨过整块。这里按相邻步相逐张读，让头片每次换块，
+// 同块的下一个步相仍须能直接解码，不能跟着头片一起重复读盘。
+let shared = 0;
+for (const side of [-1, 1]) {
+    const {blocks, reactions} = current;
+    let previous;
+    for (const id of motion.clips[side].Stride) {
+        const pose = current.poses[id];
+        const portrait = reactions.clips[`Glance:${id}`][4];
+        const body = blocks._records.get(pose).block;
+        const head = reactions.blocks._records.get(reactions.poses[portrait]).block;
+        if (!await current.ready({pose, portrait}) || blocks._block !== body || reactions.blocks._block !== head)
+            throw new Error(`异步读取没有同时拿到步态与头片：${id}`);
+        current.frame(id, '', portrait);
+        if (previous?.body === body && previous.head !== head) {
+            if (previous.buffer !== blocks._data)
+                throw new Error(`转头时重复加载相邻步态：${id}`);
+            shared++;
+        }
+        previous = {body, head, buffer: blocks._data};
+    }
+}
+if (!shared)
+    throw new Error('未覆盖侧头时相邻步态同块复用');
+current.blocks.cancel();
+current.reactions.blocks.cancel();
+
 const {Blocks} = await load(packed, 'blocks');
 const first = blocks[0];
 function reject(edit, expected) {
@@ -106,4 +164,5 @@ try {
         file.delete(null);
     dir.delete(null);
 }
-print(`${count} RGBA layers identical; ${blocks.length} blocks; indices and asynchronous reads checked`);
+print(`${layers} RGBA layers identical; ${count - layers} local composites match; ${blocks.length} blocks; ` +
+    `${shared} shared travel blocks; indices and asynchronous reads checked`);

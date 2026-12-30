@@ -150,8 +150,9 @@ public sealed partial class Simulation
     // 直接起身时，长发在 Sit:63→23 收回，右袖在 Align:9→6 回到普通抓取范围。
     private float HairRoom => LeavingSeat ? ExitRoom(22, 6) :
         LeavingWithoutReach && unfold.Clip == RestClip.Sit ? Math.Clamp((unfold.Frame - 23) / 40f, 0, 1) : 0;
-    private float ArmRoom => LeavingWithoutReach
-        ? .03f * (unfold.Clip == RestClip.Sit ? 1 : Math.Clamp((unfold.Frame - 6) / 3f, 0, 1))
+    // 被拎到右边缘时，给挥手的指尖留到 .30 身高，落臂后放回通常的抓点范围。
+    private float ArmRoom => unfold.Clip == RestClip.Wave ? .06f * Math.Min(1, unfold.Frame / 24f)
+        : LeavingWithoutReach ? .03f * (unfold.Clip == RestClip.Sit ? 1 : Math.Clamp((unfold.Frame - 6) / 3f, 0, 1))
         : LeavingSeat ? .03f * ExitRoom(27, 3) : .18f * ExitRoom(10, 5);
     private float MinX => desk.Left + MathF.Min(Margin + Size * .16f * HairRoom, desk.Width / 2);
     private float MaxX => MathF.Max(MinX, desk.Left + (desk.Width - Margin - Size * ArmRoom));

@@ -28,7 +28,8 @@ public sealed partial class Simulation
     // 大范围拖选未必能定位热区。连续操作两秒后不再理会短弧，除非整秒都在靠近。
     private bool QuietPointer => step >= hotUntil && (step >= busyUntil ||
         lastMotion - motionStart < 2 * Hz || inward.TotalSeconds >= 1);
-    private bool Replying => Attentive && lookKind is SocialKind.Acknowledge or SocialKind.Nod or SocialKind.EyeSmile;
+    private bool Replying => Attentive && lookKind is SocialKind.Acknowledge or SocialKind.Nod
+        or SocialKind.SoftSmile or SocialKind.Glance;
     private bool Inviting => Attentive && lookKind is SocialKind.Invite or SocialKind.Greet;
     private bool LoweringHand => plan.Reason == Reason.Greeting && activity == Looking && unfold != default;
     private bool CanNotice => !hidden && !Interrupted && plan.Intent != Intent.Sleep && unfold == default &&
@@ -119,7 +120,7 @@ public sealed partial class Simulation
         double interest = .2 + .14 * Memory.Trust + .05 * Memory.Walk.Affinity;
         if (socialRandom.NextDouble() >= interest * (1 - fatigue)) return false;
 
-        // 拿空闲的手朝右前方举指致意；左侧或空间紧时只侧头望一望。
+        // 正面站定，向画面右侧举掌；左侧或空间紧时只侧头望一望。
         bool raise = p.X > feet.X + Size * .3f && desk.Left + desk.Width - feet.X >= Size * SeatRight;
         plan = new(Intent.Look, Reason.Greeting);
         Begin(Looking, 3 * Hz);
@@ -131,19 +132,27 @@ public sealed partial class Simulation
         return true;
     }
 
-    // 只借用换脚、举指和自然收手的身体片，指尖往复一次。永远不出道具事件。
+    // 先看过去，双脚不动。32 是掌心朝前的内侧端点；第二次摆幅稍小。
+    // 每段首尾各六拍匀加减速，中段每拍一帧。按绝对拍采样，抽帧不重播。
     private Rest Greeting()
     {
         int tick = (int)(step - lookBegan) - 12;
-        if (tick < 0 || tick >= 2 * AlignTicks + 84) return default;
-        if (tick < AlignTicks || tick >= AlignTicks + 84)
+        if (tick <= 0) return default;
+        int t = tick, start = 0;
+        foreach (int end in (ReadOnlySpan<int>)[32, 48, 34, 44, 32, 0])
         {
-            int t = tick < AlignTicks ? tick : 2 * AlignTicks + 84 - tick;
-            return new(RestClip.Align, t * RestFps / Hz, tick, PropCue.None, 0);
+            int span = Math.Abs(end - start);
+            int left = span + 6 - t;
+            if (left >= 0)
+            {
+                int offset = t < 6 ? (t * t + 6) / 12 : left < 6 ? span - (left * left + 6) / 12 : t - 3;
+                int frame = start + Math.Sign(end - start) * offset;
+                return frame == 0 ? default : new(RestClip.Wave, frame, tick, PropCue.None, 0);
+            }
+            t = -left;
+            start = end;
         }
-        int f = (tick - AlignTicks) / 2;
-        int frame = f < 19 ? f : f < 24 ? 38 - f : f - 10;
-        return new(RestClip.Summon, frame, tick, PropCue.None, 0);
+        return default;
     }
 
     private void WithdrawInvitation()
@@ -213,16 +222,25 @@ public sealed partial class Simulation
         invitationGap = InvitationInterval;
         nextInvitation = Math.Min(nextInvitation, step + InvitationInterval);
         var kind = SocialKind.Acknowledge;
-        if (!ChairPlan && !LoweringHand && activity is Idle or Looking && duration - age >= 52 && fatigue < .7f)
+        // 快停下时身体本来就要转正，留一次眨眼，不抢最后半步。
+        if (activity == Walking && (clip == TravelClip.Lift || clip == TravelClip.Stride && duration - age >= 12))
+            kind = SocialKind.Glance;
+        else if (!ChairPlan && !LoweringHand && activity is Idle or Looking && duration - age >= 52 && fatigue < .7f)
         {
             double warmth = .5 + .4 * Memory.Trust - .3 * fatigue;
             double choice = socialRandom.NextDouble();
-            if (choice < .55 * warmth) kind = SocialKind.EyeSmile;
+            if (choice < .55 * warmth && duration - age >= 76) kind = SocialKind.SoftSmile;
             else if (choice < warmth + .3) kind = SocialKind.Nod;
         }
         // 真实命中点在眼睛附近。稍稍望向点按的那一侧，居中则直接望向用户。
-        LookAt(EyeOrigin + new Vector2(2 * (x - feet.X), -.14f * Size), kind,
-            kind == SocialKind.Acknowledge ? 28 : 52);
+        int ticks = kind switch
+        {
+            SocialKind.SoftSmile => Math.Min(102, duration - age),
+            SocialKind.Nod => 52,
+            SocialKind.Glance => 50,
+            _ => 28
+        };
+        LookAt(EyeOrigin + new Vector2(2 * (x - feet.X), -.14f * Size), kind, ticks);
         nextReply = step + 2 * Hz;
         nextLook = nextReply;
     }
@@ -233,27 +251,34 @@ public sealed partial class Simulation
         int tick = (int)(step - lookBegan);
         return lookKind switch
         {
-            SocialKind.EyeSmile => Math.Clamp((16 - Math.Abs(tick - 25)) / 7f, 0, 1),
+            SocialKind.SoftSmile => Math.Clamp((5 - Math.Abs(tick - 47)) / 4f, 0, 1),
             SocialKind.Nod => Math.Clamp((8 - Math.Abs(tick - 20)) / 6f, 0, 1),
+            SocialKind.Glance => Math.Clamp((4 - Math.Abs(tick - 4)) / 3f, 0, 1),
             _ => Math.Clamp((5 - Math.Abs(tick - 12)) / 4f, 0, 1)
         };
     }
 
-    // 眼睛先动。只在正面站定后才跟头，转身前先收回；按下的首拍保留原姿。
-    // 点头的重音在第 20 拍，笑意只在合眼后浮现，回到平视以前不再起另一势。
+    // 侧行先眨眼，再边走边转头。即使被障碍截短行程，也在收脚的 18 拍内回正。
+    // 站定后点头的重音在第 20 拍；浅笑中间眨一次眼，最后才收回嘴角。
     private void TickGesture()
     {
-        if (hidden || Body.Action is not (Idle or Looking) || ChairPlan || Warning ||
-            unfold != default || gripExit != null)
+        var action = Body.Action;
+        bool walking = action == Walking;
+        if (hidden || Warning || unfold != default || gripExit != null ||
+            !walking && (action is not (Idle or Looking) || ChairPlan))
         {
             headGesture = default;
             return;
         }
         long t = step - lookBegan;
-        var cue = Attentive && duration - age > 12 ? lookKind switch
+        if (walking && lookKind == SocialKind.Glance && clip is TravelClip.PlantLeft or TravelClip.PlantRight)
+            lookUntil = Math.Min(lookUntil, step + duration - age);
+        var cue = Attentive ? lookKind switch
         {
+            SocialKind.Glance when walking && t >= 7 && lookUntil - step >= 12 => HeadCue.Glance,
+            _ when walking || duration - age <= 12 => HeadCue.None,
             SocialKind.Nod when t is >= 5 and <= 23 => HeadCue.Bow,
-            SocialKind.EyeSmile when t is >= 16 and <= 27 => HeadCue.EyeSmile,
+            SocialKind.SoftSmile when t >= 6 && lookUntil - step > 16 => HeadCue.SoftSmile,
             SocialKind.Watch or SocialKind.Invite when t >= 7 &&
                 Math.Min(lookUntil - step, duration - age) > (headGesture == default ? 28 : 12) =>
                 Math.Abs(focus.X - feet.X) <= .2f * Size
@@ -264,9 +289,10 @@ public sealed partial class Simulation
         if (cue == HeadCue.None && headGesture == default) return;
         bool rise = headGesture == default || headGesture.Cue == cue;
         var move = rise ? cue : headGesture.Cue;
-        float rate = 1f / (move == HeadCue.EyeSmile ? 8 : rise ? 16 : 12);
+        bool slow = move != HeadCue.Glance && (rise || move == HeadCue.SoftSmile && Replying);
+        float rate = slow ? 1f / 16 : 1f / 12;
         float amount = headGesture.Amount + (rise ? rate : -rate);
-        headGesture = amount > .001f ? new(move, Math.Min(1, amount)) : default;
+        headGesture = amount > .001f ? new(move, amount >= .999f ? 1 : amount) : default;
     }
 
     private void TickAttention()

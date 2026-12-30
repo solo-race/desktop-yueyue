@@ -268,22 +268,26 @@ function expressions(frame) {
     `眼神方向或眨眼不符：${frame.step} / ${JSON.stringify(frame.pose.travel)} / ${frame.pose.rest.frame}`);
 }
 
-// 按原图坐标量深色裙面上的手掌，不把裁幅和桌面位移算进去。
-function palm(index, [left, right, top, bottom] = [170, 262, 295, 359], minimum = 200) {
+// 按原图坐标量手掌，不把裁幅和桌面位移算进去。
+function palm(index, [left, right, top, bottom] = [170, 262, 295, 359], minimum = 200,
+    pixels = renderer.atlas.image(index, '')) {
     const {crop: [x, y, width]} = renderer.atlas.poses[index];
-    const data = rgbaBytes(renderer.atlas.image(index, ''));
-    let n = 0;
+    const data = rgbaBytes(pixels);
+    let n = 0, highest = bottom;
     let sum = 0;
     for (let v = top; v < bottom; v++) {
         for (let u = left; u < right; u++) {
             const i = ((v - y) * width + u - x) * 4;
             if (data[i] > 145 && data[i] - data[i + 2] > 17 && data[i + 3] > 240) {
+                highest = Math.min(highest, v);
                 sum += u;
                 n++;
             }
         }
     }
     require(n > minimum, `手掌不可见：${index}`);
+    if (index === 0)
+        require(highest >= 136, '挥手时指尖高过眼睛');
     return sum / n;
 }
 
@@ -588,7 +592,30 @@ print(`Sit: ${down.size} down / ${up.size} up, largest eye/shoulder/tail step ${
 
 // 跨过原有眨眼节拍，连同转头时的半闭、全闭以及回正一起验，不给回帧补表情。
 const portraits = new Set();
+const localClips = renderer.atlas.reactions.clips;
 const lower = rgbaBytes(renderer.atlas.image(0, '')).slice(240 * renderer.atlas.poses[0].crop[2] * 4);
+
+// 同机位中性唇线约 3 像素宽，张口笑约 7 像素高。检查实际装配到脸上的
+// 唇线，防止把眨眼当成浅笑，或在合眼一瞬又换回张口的表情。
+function checkSmile(image) {
+    const [x, y, w] = renderer.atlas.poses[image.index].crop;
+    const data = rgbaBytes(image.pixels);
+    let left = 230, right = 202, rows = 0;
+    for (let v = 145; v < 160; v++) {
+        let lip = false;
+        for (let u = 202; u < 230; u++) {
+            const i = ((v - y) * w + u - x) * 4;
+            if (data[i + 1] < 180 && data[i] - data[i + 1] > 35) {
+                lip = true;
+                left = Math.min(left, u);
+                right = Math.max(right, u);
+            }
+        }
+        if (lip) rows++;
+    }
+    require(right - left >= 5 && rows <= 3, '浅笑应保持舒展的薄唇线，不张口');
+}
+
 for (const name of ['approach', 'left', 'above', 'taps']) {
     const seq = visit(root, name);
     if (name === 'approach') {
@@ -596,14 +623,22 @@ for (const name of ['approach', 'left', 'above', 'taps']) {
         const tilt = seq.findIndex(s => s.frame.pose.gesture.cue === 'TiltRight');
         require(noticed > 66 && noticed < 124 && tilt > 124 &&
             renderer.prepare(seq[noticed + 4].frame).face === 'right', '掠过、靠近和停稳后的眼神顺序错误');
+    } else if (name === 'taps') {
+        const smile = seq.filter(s => s.frame.pose.social.kind === 'SoftSmile');
+        const keys = smile.map(s => localClips.SoftSmile.indexOf(renderer.prepare(s.frame).portrait));
+        require(smile.length === 102 && keys.filter(i => i === 7).length >= 55 &&
+            keys[32] === 7 && keys[47] === 9 && keys[72] === 7 && keys.at(-1) === -1,
+        '浅笑应有停留，眨眼后嘴角也不能立刻收回');
     }
     for (const {frame} of seq) {
         const image = renderer.prepare(frame);
         if (image.portrait === null || portraits.has(image.portrait))
             continue;
-        const track = renderer.atlas.reactions.clips[frame.pose.gesture.cue];
+        const track = localClips[frame.pose.gesture.cue];
         require(image.index === 0 && !image.face && track.includes(image.portrait) &&
             !image.chair && !image.desk && !image.spell, '头片叠眼、串姿态或带出了道具');
+        if (localClips.SoftSmile.indexOf(image.portrait) >= 7)
+            checkSmile(image);
         const pixels = rgbaBytes(image.pixels);
         require(GLib.Bytes.new(lower).equal(pixels.subarray(pixels.length - lower.length)), '点头时下身也在变化');
         for (const scale of [1, 2])
@@ -611,26 +646,86 @@ for (const name of ['approach', 'left', 'above', 'taps']) {
         portraits.add(image.portrait);
     }
 }
-require(portraits.size === 36, `只覆盖了 ${portraits.size} 个局部姿态`);
+require(portraits.size === 42, `只覆盖了 ${portraits.size} 个正面头部姿态`);
 
-for (const name of ['walk', 'page', 'typing']) {
+// 在同一步相的实际底图上量轮廓：光移瞳孔不能通过。颈肩以下逐字节不变。
+const turns = new Set();
+for (const name of ['walk', 'reverse', 'lift', 'plant']) {
+    const seq = visit(root, name);
+    const replies = seq.filter(s => s.frame.pose.social.kind === 'Glance');
+    require(replies.length === (name === 'plant' ? 30 : 50) &&
+        renderer.prepare(replies[4].frame).face === 'blink', `行走回应起落错误：${name}`);
+    last.fill(null);
+    for (const {frame} of replies) {
+        const image = renderer.prepare(frame);
+        const {gesture, travel} = frame.pose;
+        support(frame, image);
+        const key = Math.round(gesture.amount * 5);
+        if (!key) {
+            require(image.portrait === null, '还未侧头就切了局部片');
+            continue;
+        }
+        require(gesture.cue === 'Glance' && !image.face &&
+            image.portrait === localClips[`Glance:${image.index}`][key - 1] &&
+            renderer.atlas.clips[travel.direction][travel.clip].includes(image.index),
+        `回头时串步或叠眼：${frame.step}`);
+        const pixels = rgbaBytes(image.pixels);
+        const base = rgbaBytes(renderer.atlas.image(image.index, ''));
+        const end = image.width * 260 * 4;
+        require(GLib.Bytes.new(base.subarray(end)).equal(pixels.subarray(end)), '转头改变了原步相下身');
+        if (key === 5) {
+            let changed = 0;
+            for (let i = 3; i < end; i += 4)
+                changed += Math.abs(base[i] - pixels[i]) >= 128;
+            require(changed > 1800, `转头不可辨：${name} / ${frame.step}`);
+        }
+        turns.add(travel.clip + travel.direction);
+        if (!portraits.has(image.portrait)) {
+            for (const scale of [1, 2])
+                verify(frame, image, scale, `glance-${image.portrait}`);
+            portraits.add(image.portrait);
+        }
+    }
+    require(!seq.at(-1).frame.pose.attentive && renderer.prepare(seq.at(-1).frame).portrait === null,
+        `走动结束后头片残留：${name}`);
+}
+require(turns.has('Stride1') && turns.has('Stride-1') && [...turns].some(s => s.startsWith('Lift')) &&
+    [...turns].some(s => s.startsWith('Plant')), '未覆盖两个方向的匀速、起步或收步');
+
+for (const name of ['page', 'typing']) {
     const seq = visit(root, name);
     const replies = seq.filter(({frame}) => frame.pose.social.kind === 'Acknowledge');
     require(replies.length === 28 && replies.every(({frame}) => {
         const image = renderer.prepare(frame);
-        return image.portrait === null && frame.activity === seq[0].frame.activity &&
-            (name === 'walk' ? frame.pose.travel.clip === 'Stride' : !!image.desk.patch);
+        return image.portrait === null && frame.activity === seq[0].frame.activity && !!image.desk.patch;
     }) && renderer.prepare(replies[12].frame).face === 'blink' && !seq.at(-1).frame.pose.attentive,
     `忙时没有短暂回应并继续原动作：${name}`);
 }
 const greeting = visit(root, 'greeting').filter(s => s.frame.pose.social.kind === 'Greet');
-require(greeting.length === 180 && greeting.some(s => s.frame.pose.rest.frame === 19) &&
-    greeting.every(({frame}) => {
-        const image = renderer.prepare(frame);
-        const {clip, frame: n} = frame.pose.rest;
-        return frame.feet.x === greeting[0].frame.feet.x && !image.chair && !image.desk && !image.spell &&
-            image.index === (clip === 'None' ? 0 : renderer.atlas.clips[clip][n]);
-    }), '招呼时跟随、串片或误施法');
+const wave = new Set(), centers = [];
+require(greeting.length === 180, '主动招呼时长错误');
+for (const {frame} of greeting) {
+    const image = renderer.prepare(frame);
+    const {clip, frame: n} = frame.pose.rest;
+    require(frame.feet.x === greeting[0].frame.feet.x && frame.contact === 'Both' &&
+        !image.chair && !image.desk && !image.spell && image.index === 0 &&
+        image.portrait === (clip === 'None' ? null : localClips.Wave[n - 1]),
+    '挥手时转身、换脚、跟随、串片或误施法');
+    if (clip !== 'Wave' || wave.has(n))
+        continue;
+    wave.add(n);
+    if (n >= 32)
+        centers[n] = palm(0, [284, 384, 120, 201], 300, image.pixels);
+    for (const scale of [1, 2])
+        verify(frame, image, scale, `wave-${n}`);
+}
+require(wave.size === 48 && centers[48] - centers[32] > 24 &&
+    greeting.some(s => s.frame.pose.rest.clip === 'Wave' && renderer.prepare(s.frame).face === 'blink'),
+'掌心未展开、摆幅太小或挥手时不能眨眼');
+const stop = visit(root, 'withdraw').filter(s => s.frame.pose.unfold.clip === 'Wave');
+require(stop.length === 28 && stop[0].frame.pose.unfold.frame === 48 &&
+    stop.every(({frame}) => renderer.prepare(frame).portrait === localClips.Wave[frame.pose.unfold.frame - 1]),
+'中断招呼没有从当前手位收回');
 
 for (const name of ['focus', 'busy', 'reserve', 'menu', 'blocked']) {
     const seq = visit(root, name);
@@ -652,4 +747,5 @@ for (const name of ['focus', 'busy', 'reserve', 'menu', 'blocked']) {
         `操作期间未平稳退让：${name}`);
     }
 }
-print(`日常：${portraits.size} 局部姿态，最小拾取 alpha ${minAlpha}，轻点、主动举手、忙碌、闪切、预留桌位与显隐通过`);
+print(`日常：${portraits.size} 个头部和 ${wave.size} 个挥手姿态，最小拾取 alpha ${minAlpha}，` +
+    `浅笑、双向侧头、挥手与收手、忙碌、闪切、预留桌位与显隐通过`);

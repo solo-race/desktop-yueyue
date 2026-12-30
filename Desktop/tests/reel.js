@@ -10,10 +10,10 @@ import {visit} from './visits.js';
 
 const [root, output, mode = 'motion', sample] = ARGV;
 const directory = output && Gio.File.new_for_path(output);
-if (!['motion', 'rest', 'desk', 'reactions', 'companion'].includes(mode) ||
+if (!['motion', 'rest', 'desk', 'reactions', 'companion', 'gestures'].includes(mode) ||
     (sample !== undefined && (!['desk', 'companion'].includes(mode) || sample !== 'sample')) ||
     !directory?.get_parent()?.equal(Gio.File.new_for_path('local/output')))
-    throw new Error('用法：gjs -m Desktop/tests/reel.js 扩展目录 local/output/新目录 [motion|rest|desk [sample]|reactions|companion [sample]]');
+    throw new Error('用法：gjs -m Desktop/tests/reel.js 扩展目录 local/output/新目录 [motion|rest|desk [sample]|reactions|companion [sample]|gestures]');
 const name = `Vesper-${mode}`;
 const renderer = new Renderer(`${root}/sprites`);
 const ticks = Array.from({length: 4500}, (_, i) => [[16667, 16667, 16666][i % 3]]);
@@ -518,24 +518,31 @@ function windows(cr, {focus, protectedAreas}, menu) {
 
 // 光标位置、按下圆环取自请求；眼神、手势、收桌和显隐只取实际回帧及管道裁决。
 function companion() {
-    const shots = [
+    // 短片只截取回应附近的连续拍。左边跟拍上半身，右边保持 240 像素原速。
+    const detail = mode === 'gestures';
+    const shots = (detail ? [
+        ['taps', '轻点后的浅笑', '嘴角慢慢扬起。眨一下眼，笑意还在。', 0, 180],
+        ['greeting', '正面挥手', '掌心朝向你，轻轻挥两下，第二下幅度更小。', 210, 420],
+        ['walk', '向右走时', '眨眼，稍微转过头看你，脚下的节奏不变。', 0, 165],
+        ['reverse', '向左走时', '另一侧同样会转头回应，然后看回前方。', 0, 165],
+    ] : [
         ['approach', '慢慢靠近', '快速掠过不追。慢慢靠近时先转动眼睛，停留后才歪头。'],
         ['left', '左边的你', '停在左边一会儿。留意她的眼睛、发梢和尾巴。'],
         ['above', '往上看看', '指针停在上方，她抬起下巴，看一会儿便收回视线。'],
-        ['taps', '两次轻点', '隔一会儿再轻点。第一次她笑了，第二次点点头。'],
-        ['walk', '边走边回应', '只短短地看一眼，不停步回望。'],
+        ['taps', '两次轻点', '第一次她抿嘴浅笑，隔一会儿再轻点，她点点头。'],
+        ['walk', '边走边回应', '她稍微转头看你一眼，再看回前方，脚步不停。'],
         ['page', '这一页还没翻完', '轻点时闭一下眼，手指继续带着页角过去。'],
         ['typing', '手上有事', '回应很短，她没有离开键盘。'],
         ['again', '再点就不高兴了', '连续轻点，抱胸；继续追点，摇头。'],
-        ['greeting', '久违的招呼', '很久没有交流了。她举手打个招呼，没有回应，便自己走开。'],
+        ['greeting', '久违的招呼', '很久没有交流了。她朝你挥挥手，没有回应，便自己走开。'],
         ['focus', '等窗口停稳', '焦点来回切换时先等等。稳定后走到左侧，不跟着边框走。'],
         ['busy', '把手边留给你', '在桌边持续操作鼠标，她收起电脑，走出操作区。'],
         ['reserve', '先选位置，再摆桌', '右边刚好挡着桌沿。她先往左走，再坐下读书。'],
         ['menu', '菜单只开了一会儿', '临时让出位置。菜单关掉、周围稳定后，接着读这一页。'],
         ['blocked', '没有空位的时候', '先隐去。中间一瞬间的空隙不会让她闪回来。'],
-    ].map(([key, title, note]) => {
+    ]).map(([key, title, note, from, to]) => {
         if (key !== 'again')
-            return {key, title, note, track: visit(root, key)};
+            return {key, title, note, track: visit(root, key).slice(from, to)};
         let cursor;
         const track = encounter(root, key).map(({frame, input}) => {
             if (input)
@@ -552,18 +559,20 @@ function companion() {
         if (pose.reaction.kind === 'Fold') return '抱胸';
         if (pose.unfold.clip !== 'None') return '收手';
         if (down) return '按下';
-        return ({TiltRight: '向右歪头', TiltLeft: '向左歪头', RaiseChin: '抬起下巴'})[pose.gesture.cue] ??
-            ({Approach: '先看一眼', Watch: '注视', EyeSmile: '微笑', Nod: '点头',
-                Acknowledge: '眨眼回应', Greet: '举手致意'})[pose.social.kind] ??
+        if (pose.rest.clip === 'Wave') return '正面挥手';
+        return ({TiltRight: '向右歪头', TiltLeft: '向左歪头', RaiseChin: '抬起下巴',
+            SoftSmile: '浅笑', Glance: '转头回应'})[pose.gesture.cue] ??
+            ({Approach: '先看一眼', Watch: '注视', Nod: '点头',
+                Acknowledge: '眨眼回应', Greet: '打招呼'})[pose.social.kind] ??
             ({Idle: '站定', Looking: '张望', Turning: '转身', Walking: '走动', Reading: '阅读',
                 Working: '打字', Aligning: '换脚', Summoning: '召椅', SittingDown: '落座',
                 Furnishing: '摆桌'})[activity] ?? activity;
     };
     // 只检查剪辑位置，行程与标题不再相符时停下来，不用预设的画面补齐。
-    if (shots[0].track[26].frame.pose.attentive || shots[0].track[100].frame.pose.social.kind !== 'Approach' ||
+    if (!detail && (shots[0].track[26].frame.pose.attentive || shots[0].track[100].frame.pose.social.kind !== 'Approach' ||
         shots[5].track[80].frame.pose.desk.motion !== 'TurnPage' ||
         shots[6].track[80].frame.pose.desk.motion !== 'Type' ||
-        shots[8].track.at(-1).frame.activity !== 'Walking' || shots[11].track.at(-1).frame.activity !== 'Reading')
+        shots[8].track.at(-1).frame.activity !== 'Walking' || shots[11].track.at(-1).frame.activity !== 'Reading'))
         throw new Error('关注、回应、离开或避让行程与预览不符');
 
     function mark(cr, {cursor, down}, dx, dy, clip) {
@@ -616,10 +625,16 @@ function companion() {
         text(cr, title, 105, 20, 35);
         text(cr, '月月     /     合成桌面    ·    离屏回放    60 Hz', 1092, 29, 23, quiet);
         if (i < 9) {
-            view(cr, f, [32, 90, 910, 720], 474, 784, 2.55, {ruler: key === 'walk'});
+            const walk = key === 'walk' || key === 'reverse';
+            const close = [32, 90, 910, 720];
+            if (detail)
+                view(cr, f, close, key === 'greeting' ? 430 : 480, 1178, 4);
+            else
+                view(cr, f, close, 474, 784, 2.55, {ruler: walk});
             const box = [954, 90, 614, 720];
-            const x = 1256 + f.feet.x - track[0].frame.feet.x - (key === 'walk' ? 140 : 0);
-            view(cr, f, box, x, 692, 1, {night: true, ruler: key === 'walk'});
+            const middle = (track[0].frame.feet.x + track.at(-1).frame.feet.x) / 2;
+            const x = 1256 + f.feet.x - middle;
+            view(cr, f, box, x, 692, 1, {night: true, ruler: walk});
             mark(cr, shot, x - f.feet.x, 692 - f.feet.y, box);
             // 按下只持续四拍。在真实落点画一圈淡出的涟漪，不延长手势或冻结动作。
             const tap = track.findLastIndex((s, j) => j <= t && s.down && !track[j - 1]?.down);
@@ -630,7 +645,7 @@ function companion() {
                 cr.setSourceRGBA(...rose, 1 - (t - tap) / 18);
                 cr.stroke();
             }
-            text(cr, '动作特写    /    2.55 ×', 64, 117, 21, quiet);
+            text(cr, detail ? '动作特写    /    4 ×' : '动作特写    /    2.55 ×', 64, 117, 21, quiet);
             text(cr, '桌面实尺    /    240 像素', 995, 130, 23, rose);
             text(cr, label(shot), 994, 177, 35, white);
         } else {
@@ -656,8 +671,37 @@ function companion() {
         cr.fill();
     }
 
-    const stills = [[0, 201, '向右歪头'], [2, 78, '抬起下巴'], [3, 70, '微笑'],
-        [3, 218, '点头'], [7, 300, '摇头'], [8, 325, '举手致意']];
+    if (detail) {
+        const sheet = new Cairo.ImageSurface(Cairo.Format.RGB24, 1320, 1392);
+        const c = new Cairo.Context(sheet);
+        c.setSourceRGB(...cream);
+        c.paint();
+        text(c, '月月    /    三种回应', 28, 13, 30);
+        text(c, '动作特写    ·    离屏回放    2.5 ×', 930, 21, 21, accent);
+        const keys = [[38, 80, 93], [35, 84, 106], [44, 86, 124], [44, 86, 124]];
+        for (const [i, {key, title, track}] of shots.entries()) {
+            const [before, peak, after] = keys[i].map(t => track[t]);
+            const pose = peak.frame.pose;
+            const smile = key === 'taps', wave = key === 'greeting';
+            if (smile ? pose.gesture.cue !== 'SoftSmile' || after.frame.pose.blink < .8 :
+                wave ? pose.rest.clip !== 'Wave' || pose.rest.frame !== 32 || after.frame.pose.rest.frame !== 48 :
+                pose.gesture.cue !== 'Glance' || pose.travel.direction !== (key === 'walk' ? 1 : -1))
+                throw new Error(`动作特写与剪辑不符：${title}`);
+            const captions = [smile ? '轻点前' : wave ? '招呼前' : title, wave ? '抬手，掌心朝前' : label(peak),
+                smile ? '眨眼' : wave ? '向外挥' : '看回前方'];
+            for (const [j, shot] of [before, peak, after].entries()) {
+                const x = 24 + j * 428, y = 74 + i * 328;
+                view(c, shot.frame, [x, y, 416, 264], x + (i === 1 ? 165 : 208), y + 660, 2.5, {night: true});
+                text(c, captions[j], x + 8, y + 272, 23);
+            }
+        }
+        c.$dispose();
+        still(sheet);
+        movie(shots.map(({track}, i) => [i, 0, track.length, 1]), draw);
+        return;
+    }
+    const stills = [[0, 201, '向右歪头'], [2, 78, '抬起下巴'], [3, 80, '浅笑'],
+        [3, 218, '点头'], [4, 86, '转头回应'], [8, 316, '正面挥手']];
     const sheet = new Cairo.ImageSurface(Cairo.Format.RGB24, 1320, 826);
     const ctx = new Cairo.Context(sheet);
     ctx.setSourceRGB(...cream);
@@ -708,7 +752,7 @@ function companion() {
     movie(cuts, draw);
 }
 
-if (mode === 'companion') {
+if (mode === 'companion' || mode === 'gestures') {
     companion();
 } else if (mode === 'reactions') {
     reactions();

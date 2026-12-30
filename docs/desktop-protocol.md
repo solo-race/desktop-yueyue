@@ -56,9 +56,10 @@ GNOME 实机启动时传 `--detect-work --live`；也可单独传 `--detect-work
 
 ## 目光与轻回应
 
-- `pose.social` 是 `{kind,tick}`，从 0 拍起算。`Approach` 对应逐渐靠近，`Watch` 对应停留；`Acknowledge`、`Nod`、`EyeSmile` 是轻点回应；`Invite`、`Greet` 为主动注视或举手，对应 `Look / Greeting`。没有时为 `None`。不用它暂停原活动或换掉下述 `reaction`。
-- 普通眼片仍按 `eyes` 和 `blink` 采样。站定后的头部取 `pose.gesture`：`cue` 为 `None`、`TiltLeft`、`TiltRight`、`RaiseChin`、`Bow` 或 `EyeSmile`，`amount` 从 0 到 1，收势时回到 0。仅在普通正面身体上局部替换；轻点的 `social.kind="Nod"` 用 `Bow`，不是坐在电脑前的 `reaction.kind="Nod"`。
-- `Greet` 直接取 `pose.rest.clip/frame` 的换脚与举指片，`cue` 始终为 `None`。中断时按 `unfold` 收手。不能因为看到了 `Summon` 的身体帧就画 Token 或椅子。
+- `pose.social` 是 `{kind,tick}`，从 0 拍起算。`Approach` 对应逐渐靠近，`Watch` 对应停留；`Acknowledge`、`Nod`、`SoftSmile`、`Glance` 是[轻点回应](companionship.md#她什么时候会注意你)；`Invite`、`Greet` 为主动注视或挥手，对应 `Look / Greeting`。没有时为 `None`。不用它暂停原活动或换掉下述 `reaction`。
+- 头部动作取 `pose.gesture`：`amount` 从 0 到 1，收势时回到 0。`cue=None` 时取普通眼片。正面有 `TiltLeft`、`TiltRight`、`RaiseChin`、`Bow` 和 `SoftSmile`；点头用 `Bow`，不是电脑前的 `reaction.kind="Nod"`。歪头、抬头、浅笑在峰值按 `blink` 选睁眼、半闭或闭眼片。
+- 行走中 `cue=Glance` 时，先按下述 `travel` 与支撑脚选出身体，再在对应的 `Glance:身体图号` 中按幅度取同一步相的头片。不得换脚、镜像或停步。起步时可跨入匀速，余程突然截短时在收步内回正。这和连点才触发的停步回望 `LookBack` 不同。
+- `Greet` 期间仅在抬手到收手时输出 `pose.rest.clip="Wave"`，原姿为 `Front`，仍可眨眼。`frame` 为 1–48，朝前抬掌到 32，依次摆到 48、34、44、32，再落臂；`cue` 始终为 `None`，没有道具。中断时通过 `unfold` 从当前帧收手，最多 28 拍。
 
 ## 情绪与打扰
 

@@ -132,40 +132,61 @@ static partial class Checks
                 Press(t, -1);
                 var kind = t.State.Pose.Social.Kind;
                 kinds.Add(kind);
-                if (kind == SocialKind.EyeSmile)
+                if (kind == SocialKind.SoftSmile)
                 {
                     if (trust > 0) warm++;
                     else wary++;
                 }
                 bool blink = false;
+                int smiling = 0, closed = 0;
                 var peak = kind switch
                 {
                     SocialKind.Nod => new HeadGesture(HeadCue.Bow, 1),
-                    SocialKind.EyeSmile => new HeadGesture(HeadCue.EyeSmile, 1),
+                    SocialKind.SoftSmile => new HeadGesture(HeadCue.SoftSmile, 1),
                     _ => default
                 };
-                t.Steps(26, f =>
+                bool smile = kind == SocialKind.SoftSmile;
+                t.Steps(smile ? 101 : 26, f =>
                 {
                     t.Expect(f.Pose.Social == new Social(kind, (int)f.Step) && f.Pose.Expression == Expression.Calm &&
                         f.Pose.Reaction == default && f.Activity == Idle && f.Displeasure == 0, "单击改变了心情或抢走了自主时钟");
                     blink |= f.Pose.Blink > .8f;
-                    if (f.Pose.Gesture.Cue == HeadCue.EyeSmile) t.Expect(f.Pose.Blink >= .8f, "笑意抢在闭眼之前");
+                    if (smile)
+                    {
+                        if (f.Pose.Blink > .8f) closed++;
+                        if (f.Pose.Gesture == peak && f.Pose.Blink < .2f) smiling++;
+                        if (f.Step is >= 21 and <= 85) t.Expect(f.Pose.Gesture == peak, "眨眼丢了嘴角或浅笑过早消退");
+                        if (f.Step == 101) t.Expect(f.Pose.Gesture == default, "浅笑没有在转身前收回");
+                    }
                     if (f.Step == 23) t.Expect(f.Pose.Gesture == peak, "回应没有对应的头部重音");
                 });
                 t.Expect(blink && t.State.Pose.Eyes.X < -.1f, "没有朝轻点的方向眨眼回应");
+                if (smile) t.Expect(smiling >= 54 && closed is >= 1 and <= 3, "没有睁眼保留浅笑和一次短眨眼");
                 t.Steps(30);
                 t.Expect(t.State.Pose.Social == default && t.State.Pose.Gesture == default, "一次回应没有自行结束");
             }
         }
-        if (!kinds.SetEquals([SocialKind.Acknowledge, SocialKind.Nod, SocialKind.EyeSmile]) || warm <= wary)
+        if (!kinds.SetEquals([SocialKind.Acknowledge, SocialKind.Nod, SocialKind.SoftSmile]) || warm <= wary)
             throw new InvalidOperationException("空闲轻回应未按互动经历变化");
 
-        foreach (var action in new[] { Reading, Working, Walking })
+        // 不为做完微笑强行延长站姿。那一拍已容不下完整起落时，改成点头。
+        foreach (int offset in new[] { 44, 45 })
         {
-            Trial Ready() => action == Walking ? StartWalk(11, 30) : AtDesk(action);
-            var t = Ready();
-            var control = Ready();
-            int offset = action == Reading ? 1824 : action == Working ? 100 : 0;
+            var t = new Trial();
+            t.Steps(offset);
+            Press(t);
+            t.Expect(t.State.Pose.Social.Kind == (offset == 44 ? SocialKind.SoftSmile : SocialKind.Nod),
+                "临近行程切换时没有按余下时间选回应");
+            t.Steps(119 - offset);
+            t.Expect(t.State.Pose.Gesture == default, "转身前收势不完整");
+        }
+
+        WalkingReplies();
+        foreach (var action in new[] { Reading, Working })
+        {
+            var t = AtDesk(action);
+            var control = AtDesk(action);
+            int offset = action == Reading ? 1824 : 100;
             t.Steps(offset);
             control.Steps(offset);
             Press(t, -1);
@@ -176,7 +197,7 @@ static partial class Checks
                 var c = control.State;
                 t.Expect(f.Plan == c.Plan && f.Activity == c.Activity && f.Contact == c.Contact &&
                     f.Feet == c.Feet && f.Pose.Travel == c.Pose.Travel && f.Pose.Rest == c.Pose.Rest &&
-                    f.Pose.Desk == c.Pose.Desk && f.Pose.Reaction == default, "回应打断了步态、翻页或敲键");
+                    f.Pose.Desk == c.Pose.Desk && f.Pose.Reaction == default, "回应打断了翻页或敲键");
                 var kind = f.Step - tapped < 28 ? SocialKind.Acknowledge : SocialKind.None;
                 t.Expect(f.Pose.Social.Kind == kind && f.Pose.Gesture == default, "忙时没有短暂回应或回应过度");
             });
@@ -206,7 +227,85 @@ static partial class Checks
         tired.Expect(tired.State.Pose.Social.Kind == SocialKind.Acknowledge, "疲惫时回应过度");
         tired.Sim.SyncClock(new(10, 2), TimeSpan.FromMinutes(2));
         tired.Expect(tired.State.Pose.Social == default, "挂起后继续回应");
-        Console.WriteLine("通过：轻点回应受信任与疲劳影响；步态、翻页、键位逐拍一致；连点、猛提、挂起优先");
+        Console.WriteLine("通过：浅笑停留、双向边走边侧头，步态、翻页、键位逐拍一致；连点、猛提、挂起优先");
+    }
+
+    private static void WalkingReplies()
+    {
+        foreach (int seed in new[] { 11, 3 })
+        {
+            var route = StartWalk(seed, 0);
+            long start = route.State.Step;
+            route.Until(f => f.Pose.Travel.Clip is TravelClip.PlantLeft or TravelClip.PlantRight, 380, "没有收步");
+            int end = (int)(route.State.Step - start);
+            foreach (int offset in new[] { -12, 30, end - 12, end - 1, end + 8 })
+            {
+                var t = StartWalk(seed, offset);
+                var control = StartWalk(seed, offset);
+                Press(t);
+                long tapped = t.State.Step;
+                var reply = offset <= end - 12 ? SocialKind.Glance : SocialKind.Acknowledge;
+                int peak = 0;
+                float previous = 0;
+                t.Steps(80, f =>
+                {
+                    control.Steps(1);
+                    var c = control.State;
+                    t.Expect(f.Plan == c.Plan && f.Activity == c.Activity && f.Contact == c.Contact &&
+                        f.Feet == c.Feet && f.Pose.Travel == c.Pose.Travel && f.Pose.Rest == c.Pose.Rest &&
+                        f.Velocity == c.Velocity && f.Pose.Reaction == default, "侧头打断步态或提前刹步");
+                    long elapsed = f.Step - tapped;
+                    int span = reply == SocialKind.Glance ? Math.Min(50, end - offset + 18) : 28;
+                    var pose = f.Pose;
+                    t.Expect(pose.Social.Kind == (elapsed < span ? reply : SocialKind.None), "侧头时长与余程不符");
+                    if (elapsed == 4 && reply == SocialKind.Glance)
+                        t.Expect(pose.Blink == 1 && pose.Gesture == default, "转头前没眨眼");
+                    if (pose.Gesture != default)
+                        t.Expect(pose.Gesture.Cue == HeadCue.Glance && f.Activity == Walking &&
+                            elapsed >= 7 && pose.Blink <= .34f, "转头和回身或普通眨眼重叠");
+                    float amount = pose.Gesture.Amount;
+                    t.Expect(Math.Abs(amount - previous) < .084f, "侧头经过起停时跳变");
+                    if (amount == 1) peak++;
+                    previous = amount;
+                });
+                t.Expect(peak == (offset == end - 12 ? 1 : reply == SocialKind.Glance ? 21 : 0) && previous == 0,
+                    "没有侧头看清、来不及收回或已经收步仍勉强侧头");
+            }
+            var stop = StartWalk(seed, 30);
+            Press(stop);
+            stop.Steps(20);
+            int side = stop.State.Facing;
+            var edge = stop.State.Feet.X + side * 82;
+            stop.Sim.SetWindows([new(side == 1 ? edge : edge - 40, 500, 40, 220)]);
+            stop.Steps(18);
+            stop.Expect(stop.State.Activity == Turning && stop.State.Pose.Gesture == default &&
+                !stop.State.Pose.Attentive && !stop.State.Hidden, "突然收步未在转正前收回侧头");
+            var again = StartWalk(seed, 30);
+            Press(again);
+            again.Steps(20);
+            again.Send(Down, again.Hand);
+            again.Expect(again.State.Pose.Gesture == new HeadGesture(HeadCue.Glance, 1), "按下时头部跳变");
+            again.Send(Up, again.Hand);
+            again.Steps(12);
+            again.Expect(again.State.Pose.Gesture == default && again.State.Displeasure > 0, "第二次轻点没有收回侧头");
+            Press(again);
+            again.Until(f => f.Pose.Reaction.Kind == ReactionKind.LookBack, 120, "轻点侧头盖住了连点警告");
+            var cancel = StartWalk(seed, 30);
+            Press(cancel);
+            cancel.Steps(20);
+            cancel.Send(Down, cancel.Hand);
+            cancel.Send(Move, cancel.Hand - Vector2.UnitY * 2);
+            cancel.Expect(cancel.State.Pose.Gesture.Cue == HeadCue.Glance, "轻微抖动就丢掉了按下时的侧头");
+            cancel.Send(Cancel);
+            cancel.Expect(cancel.State.Activity == Falling && cancel.State.Pose.Travel == default &&
+                cancel.State.Pose.Gesture == default, "失去抓取的下落首拍仍在用侧行头片");
+            var resized = StartWalk(seed, 30);
+            Press(resized);
+            resized.Steps(23);
+            resized.Sim.SetWorkspace(new(resized.State.Feet.X - 90, 40, 180, 680));
+            resized.Expect(resized.State.Activity == Idle && resized.State.Pose.Gesture == default &&
+                !resized.State.Pose.Attentive, "失去路线后还在用侧行头片");
+        }
     }
 
     public static void Invitations()
@@ -239,7 +338,8 @@ static partial class Checks
         busy.Expect(Observe(busy, first + minute, 12) == 0, "忙碌时主动打扰");
         wary.Expect(Observe(wary, first, 12 * Hz) == 0, "主动意愿没有受到互动经历影响");
         var start = warm.State;
-        bool raised = false, lowered = false;
+        var arc = new List<int>();
+        int handFrame = 0, direction = 0;
         for (int i = 0; i < 32; i++)
         {
             warm.Sim.SamplePointer(Point(first, 12 * Hz));
@@ -247,11 +347,20 @@ static partial class Checks
             {
                 warm.Expect(f.Feet == start.Feet && f.Pose.Rest.Cue == PropCue.None && f.Pose.Desk == default &&
                     f.Pose.Reaction == default, "致意追逐了指针、施了法或抢占反应");
-                raised |= f.Pose.Rest is { Clip: RestClip.Summon, Frame: 19 };
-                lowered |= raised && f.Pose.Rest is { Clip: RestClip.Align, Frame: 0 };
+                var rest = f.Pose.Rest;
+                if (IsInvitation(f))
+                    warm.Expect(f.Contact == Contact.Both && f.Pose.Travel == default &&
+                        f.Pose.Gesture == default && (rest == default || rest is { Clip: RestClip.Wave, Frame: >= 1 and <= 48 }),
+                        "抬手时换了脚、转了身或借用了施法手势");
+                int delta = rest.Frame - handFrame;
+                warm.Expect(Math.Abs(delta) <= 1, "挥手抽帧");
+                if (delta == 0) return;
+                if (direction != delta) arc.Add(handFrame);
+                direction = delta;
+                handFrame = rest.Frame;
             });
         }
-        warm.Expect(raised && lowered && warm.State.Plan.Reason != Reason.Greeting &&
+        warm.Expect(arc.SequenceEqual([0, 48, 34, 44]) && handFrame == 0 && warm.State.Plan.Reason != Reason.Greeting &&
             warm.State.Pose.Social == default && warm.State.Interactions == default, "无人回应没有自然收手");
         warm.Expect(Observe(warm, first + 11 * minute, 12 * Hz) == 0, "主动招呼过于频繁");
         // 两次无人回应，下一次至少再等二十四分钟。不因此生气或扣好感。
@@ -272,21 +381,62 @@ static partial class Checks
             "左侧招呼不应向右伸手");
         left.Sim.SamplePointer(new(96, 240));
         left.Expect(left.State.Pose.Social == default, "用户忙起来后没有撤回邀请");
-        var answer = Home();
-        Observe(answer, first, 12 * Hz);
-        for (int i = 0; i < 12; i++)
+        Trial Waving()
         {
-            answer.Sim.SamplePointer(Point(first, 12 * Hz));
-            answer.Steps(6);
+            var t = Home();
+            Observe(t, first, 12 * Hz);
+            while (t.State.Pose.Social.Tick < 72 && IsInvitation(t.State))
+            {
+                t.Sim.SamplePointer(Point(first, 12 * Hz));
+                t.Steps(1);
+            }
+            t.Expect(t.State.Pose.Rest is { Clip: RestClip.Wave, Frame: 48 }, "未到挥手外侧端点");
+            return t;
         }
+        var answer = Waving();
         var hand = answer.State.Pose.Rest;
         Press(answer);
-        answer.Expect(hand.Clip == RestClip.Summon && answer.State.Pose.Unfold == new Unfold(hand.Clip, hand.Frame)
+        answer.Expect(answer.State.Pose.Unfold == new Unfold(hand.Clip, hand.Frame)
             && answer.State.Pose.Social.Kind == SocialKind.Acknowledge, "接住招呼时没有从原姿收手回应");
         Press(answer);
         Press(answer);
         answer.Until(f => f.Pose.Reaction.Kind == ReactionKind.Fold && f.Pose.Unfold == default, 36,
             "招呼期间的连点没有让位于不满");
-        Console.WriteLine($"通过：久未交流后 {first / Hz}s 首次打招呼；双侧、冷却、无回应、忙碌和连点撤手");
+        var busyAgain = Waving();
+        busyAgain.Sim.SamplePointer(new(5, 350));
+        busyAgain.Expect(!IsInvitation(busyAgain.State) && busyAgain.State.Pose.Unfold == new Unfold(RestClip.Wave, 48),
+            "用户忙起来时截断了挥手");
+        busyAgain.Steps(28, f => busyAgain.Expect(f.Contact == Contact.Both && f.Pose.Rest == default &&
+            f.Pose.Unfold.Clip is RestClip.None or RestClip.Wave, "收手时侧身或出道具"));
+        busyAgain.Expect(busyAgain.State.Pose.Unfold == default, "挥手未收回");
+        var picked = Waving();
+        var edge = picked.Hand + new Vector2(32, -20);
+        picked.Send(Down, picked.Hand);
+        picked.Send(Move, edge);
+        picked.Expect(picked.State.Feet.X <= 82 && picked.State.Pose.Unfold == new Unfold(RestClip.Wave, 48),
+            "挥手途中抓取时指尖伸出工作区");
+        picked.Steps(30);
+        picked.Expect(picked.State.Feet.X == 88 && picked.State.Pose.Unfold == default,
+            "放下手后没有恢复抓点");
+        picked.Send(Up, edge);
+        picked.Expect(picked.State.Activity == Falling, "挥手途中没有正常放手");
+        // 二维地图可在普通张望时指定出行；正面招呼和被打断后的收袖必须先站稳。
+        var mapped = Home();
+        mapped.Sim.SetActivityMap(new(new(0, 0, 112, 500), 100, [new(0, 400, 112, 100)], [], []));
+        Observe(mapped, first + minute, 12 * Hz);
+        var goal = new Vector2(84, 500);
+        for (int i = 0; i < 10; i++)
+        {
+            mapped.Sim.SamplePointer(Point(mapped.State.Step, 12 * Hz));
+            mapped.Steps(6);
+        }
+        mapped.Expect(mapped.State.Pose.Rest.Clip == RestClip.Wave && !mapped.Sim.TryWalkTo(goal),
+            "挥手中接了转身路线");
+        mapped.Sim.SamplePointer(null);
+        mapped.Expect(mapped.State.Pose.Unfold.Clip == RestClip.Wave && !mapped.Sim.TryWalkTo(goal),
+            "收袖中接了转身路线");
+        mapped.Steps(28);
+        mapped.Expect(mapped.Sim.TryWalkTo(goal), "收好手后不能正常起步");
+        Console.WriteLine($"通过：久未交流后 {first / Hz}s 首次打招呼；正身双脚站定、两次挥手、忙碌或抓取时自然收手");
     }
 }

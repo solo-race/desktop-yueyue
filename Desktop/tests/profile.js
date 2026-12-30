@@ -92,15 +92,16 @@ async function measure({Renderer, WIDTH, HEIGHT, paintBehind, paintFront}, bind)
     const renderer = new Renderer(`${root}/sprites`);
     sample('atlas', now() - start);
 
-    // 只在实际取出姿态时计解码；异步等块和 JSON 等仍算在 prepare 内。
+    // 侧头的一拍可能解两次（步态与头片）。逐帧累计，异步等块和 JSON 等仍算在 prepare 内。
     let decode;
-    const blocks = renderer.atlas.blocks;
-    if (blocks) {
+    for (const blocks of [renderer.atlas.blocks, renderer.atlas.reactions.blocks]) {
+        if (!blocks)
+            continue;
         const read = blocks.read.bind(blocks);
         blocks.read = pose => {
             const t = now();
             const value = read(pose);
-            decode = now() - t;
+            decode = (decode ?? 0) + (now() - t);
             return value;
         };
     }

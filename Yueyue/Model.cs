@@ -48,10 +48,10 @@ public readonly record struct Reaction(ReactionKind Kind, int Tick, int Side = 0
     float Effort = 0, Vector2 Sway = default, float Trail = 0);
 
 // 目光和轻回应与身体动作并行；只有主动致意 Greet 在单独的张望时间借用空闲的手。
-public enum SocialKind { None, Approach, Watch, Acknowledge, Nod, EyeSmile, Invite, Greet }
+public enum SocialKind { None, Approach, Watch, Acknowledge, Nod, SoftSmile, Glance, Invite, Greet }
 public readonly record struct Social(SocialKind Kind, int Tick);
-// 正面站姿的局部动作。Amount 为离开中立姿态的程度，收势时递减到零。
-public enum HeadCue { None, TiltLeft, TiltRight, RaiseChin, Bow, EyeSmile }
+// Glance 在当拍步态上侧头，其余在正面站姿上取样。Amount 是相对原姿的幅度。
+public enum HeadCue { None, TiltLeft, TiltRight, RaiseChin, Bow, SoftSmile, Glance }
 public readonly record struct HeadGesture(HeadCue Cue, float Amount);
 
 // Direction 为这次出行的屏幕方向；收步和转回正面时不翻转。Stride 两步一圈。
@@ -59,12 +59,12 @@ public enum TravelClip { Front, TurnOut, Lift, Stride, PlantLeft, PlantRight, Tu
 public readonly record struct Travel(TravelClip Clip, int Direction, float Phase);
 
 // Frame 是动作原帧号（Align 为 0..12，Summon 为 0..32，Sit 为 1..90；
-// Stretch 只用于 Unfold，落臂时取伸腰片 0..90）。
+// Stretch 只用于 Unfold，落臂时取伸腰片 0..90；Wave 为 1..48，仅替换正面手臂）。
 // Tick 为身体动作已走的拍数；Cue/Amount 为当前道具事件及其进度，不必逐帧接收。
-public enum RestClip { None, Align, Summon, Sit, Stretch }
+public enum RestClip { None, Align, Summon, Sit, Stretch, Wave }
 public enum PropCue { None, Raise, Gather, Hover, Tap, Fly, Legs, Seat, Back, Glow, Ready, Scatter }
 public readonly record struct Rest(RestClip Clip, int Frame, int Tick, PropCue Cue, float Amount);
-// 离椅后的短暂伸展只采样身体，不携带道具或动画事件。
+// 离椅或招呼中断后的收势只采样身体，不携带道具或动画事件。
 public readonly record struct Unfold(RestClip Clip, int Frame);
 
 // 和 Rest 同拍。Amount 是当前事件进度（Scatter 为已消散的比例）；

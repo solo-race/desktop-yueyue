@@ -34,10 +34,17 @@ desktop_sprites:
   upper_body: art/blender/reed/gesture.py
   portrait:
     source: art/blender/vesper/portrait.py
+    wave: art/blender/vesper/wave.py
     compare: Desktop/tests/portraits.js
-    body: Front
-    crop: [112, 0, 208, 240]
-    samples: {TiltLeft: 8, TiltRight: 8, RaiseChin: 8, Bow: 8, EyeSmile: 4}
+    front:
+      crop: [112, 0, 208, 240]
+      samples: {TiltLeft: 8, TiltRight: 8, RaiseChin: 8, Bow: 8, SoftSmile: 10}
+    arm: {crop: [128, 120, 256, 240], Wave: 48}
+    walking:
+      crop: [112, 0, 208, 260]
+      clips: [Lift, Stride, PlantLeft, PlantRight]
+      marks: 302
+      Glance: 5
   dress_and_hair: art/blender/reed/drape.py
   sitting: art/blender/vesper/sitting.py
   point: art/blender/vesper/point.py
