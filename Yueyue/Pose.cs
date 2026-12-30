@@ -7,6 +7,9 @@ namespace Yueyue;
 public sealed partial class Simulation
 {
     private const int DrowsyTicks = 2 * Hz;
+    private const float HollowThreshold = .7f;
+    private const float DispleasureStep = Dt / 12;
+    private DragLook dragLook;
     private Vector2 eyes, head;
     private int eyeSide;
     private (int Side, long Since) eyeCandidate;
@@ -133,7 +136,9 @@ public sealed partial class Simulation
             int elapsed = grip.Elapsed + 1;
             gripExit = elapsed < ticks && CanSettleGrip ? grip with { Elapsed = elapsed } : null;
         }
-        displeasure = MathF.Max(0, displeasure - Dt / 12);
+        displeasure = MathF.Max(0, displeasure - DispleasureStep);
+        if (displeasure == 0) dragLook = DragLook.None;
+        else if (dragLook == DragLook.Hollow && displeasure <= HollowThreshold) dragLook = DragLook.Sullen;
         TickAttention();
         TickGesture();
 
@@ -281,6 +286,9 @@ public sealed partial class Simulation
         float blink = ReplyBlink();
         if (!Replying || lookKind is not (SocialKind.SoftSmile or SocialKind.Glance))
             blink = MathF.Max(blink, 1 - MathF.Abs(step % 229 - 170) / 5f);
+        // 空瞳褪去前慢慢合眼，再从半闭眼睁开。只看剩余的不满，不从放手重新计时。
+        if (dragLook == DragLook.Hollow)
+            blink = MathF.Max(blink, 1 - (displeasure - HollowThreshold) / (10 * DispleasureStep));
         var (action, tick, phase) = Body;
         var rest = Inviting && lookKind == SocialKind.Greet ? Greeting() : SampleRest(action, tick);
         // 顺裙松手时原片也有一次眨眼；和自主眨眼取较深的一次，不覆盖坐稳后的困倦。
@@ -291,7 +299,7 @@ public sealed partial class Simulation
         if (exit is { Lift.Y: > 0 } lift)
             blink = MathF.Max(blink, lift.Lift.Y * Math.Clamp((5 - Math.Abs(lift.Elapsed - 7)) / 3f, 0, 1));
         Travel travel = action is Walking or Turning ? new(clip, direction, phase) : default;
-        return new(Mood, Attentive, eyes, eyeSide, head, Mood == Drowsy ? .55f + .45f * blink : blink,
+        return new(Mood, dragLook, Attentive, eyes, eyeSide, head, Mood == Drowsy ? .55f + .45f * blink : blink,
             CurrentTail(), travel, Sit, rest, unfold, SampleDesk(action, tick), exit, CurrentReaction, gripExit, propExit,
             Attentive ? new(lookKind, (int)(step - lookBegan)) : default, headGesture);
     }

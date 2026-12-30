@@ -80,13 +80,13 @@ public sealed partial class Simulation
         drag.SampleTime = input.At;
         drag.Moved = true;
         // 只计实际移动中过快的那一段；有界的近程记忆不让长途拖动积攒几分钟的挣扎。
-        drag.FastTravel = Math.Clamp(drag.FastTravel * MathF.Exp(-3 * seconds) +
-            delta.Length() - 3 * seconds, 0, .75f);
+        float travel = delta.Length();
+        drag.FastTravel = Math.Clamp(drag.FastTravel * MathF.Exp(-3 * seconds) + travel - 3 * seconds, 0, .75f);
         // 已经被猛晃过的同一手更敏感，但缓拖（每秒不超过三个身高）不会重新蓄力。
         if (drag.FastTravel > (drag.Rough ? .45f : .6f))
         {
             // 第一把就可能直达角落，不能等下一次 Move。仅松手时才判定的甩动不占用额外余量。
-            MarkRough();
+            MarkRough(travel > 3 * seconds);
             if (input.Kind == Pointer.Move) feet = Constrain(next);
         }
 
@@ -96,14 +96,19 @@ public sealed partial class Simulation
         drag.Speed = drag.Speed * keep + delta * (seconds > 0 ? (1 - keep) / seconds : 1 / tau);
     }
 
-    private void MarkRough()
+    private void MarkRough(bool freshMotion)
     {
         drag.ResistUntil = age + Hz / 2;
-        if (drag.Rough) return;
-        drag.Rough = true;
-        drag.RoughAt = age;
-        interactions = interactions with { Roughs = interactions.Roughs + 1 };
+        if (!drag.Rough)
+        {
+            drag.Rough = true;
+            drag.RoughAt = age;
+            interactions = interactions with { Roughs = interactions.Roughs + 1 };
+        }
+        else if (!freshMotion) return;
+        // 同一手再猛晃会重新惹恼她，但余下的快移量、停手或缓拖不续情绪，也不重复扣信任。
         displeasure = 1;
+        if (dragLook == DragLook.None) dragLook = DragLook.Sullen;
     }
 
     private const int EffortTicks = 24;
@@ -127,6 +132,10 @@ public sealed partial class Simulation
             return;
         }
         drag.Effort = Math.Clamp(drag.Effort + (age <= drag.ResistUntil ? 1 : -1), 0, EffortTicks);
+        // 短促的一拽只会不悦。还在被拎着且不满很强，才在闭眼时转为空瞳；
+        // 不等到脱力，也不因很久以后身体仍然脱力而重新生气。
+        if (age - drag.RoughAt >= EffortTicks / 2 && displeasure > HollowThreshold)
+            dragLook = DragLook.Hollow;
     }
 
     private Reaction DragReaction
@@ -158,7 +167,7 @@ public sealed partial class Simulation
         {
             kind = ReleaseKind.Toss;
             velocity = Vector2.Normalize(drag.Speed) * (Size * MathF.Min(4.5f, drag.Speed.Length() * .7f));
-            MarkRough();
+            MarkRough(freshMotion: true);
         }
         interactions = interactions with
         {

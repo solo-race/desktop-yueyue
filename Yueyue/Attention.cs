@@ -292,7 +292,8 @@ public sealed partial class Simulation
             _ when walking || duration - age <= 12 => HeadCue.None,
             SocialKind.Nod when t is >= 5 and <= 23 => HeadCue.Bow,
             SocialKind.SoftSmile when t >= 6 && lookUntil - step > 16 => HeadCue.SoftSmile,
-            SocialKind.Watch or SocialKind.Invite when t >= 7 &&
+            // 放手后指针常停在头顶。她仍会注意它，但不满时不抬头、歪头示好。
+            SocialKind.Watch or SocialKind.Invite when dragLook == DragLook.None && t >= 7 &&
                 Math.Min(lookUntil - step, duration - age) > (headGesture == default ? 28 : 12) =>
                 Math.Abs(focus.X - feet.X) <= .2f * Size
                     ? focus.Y < EyeOrigin.Y ? HeadCue.RaiseChin : HeadCue.None

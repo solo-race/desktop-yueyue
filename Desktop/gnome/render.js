@@ -44,12 +44,38 @@ function sample({clips, poses}, body, {clip, direction, phase}) {
     return [track[n % track.length], direction * (distance - phase) * STRIDE];
 }
 
-function expression({blink, eyeSide}) {
+function expression({blink, eyeSide, dragLook, desk}) {
     if (blink >= .8)
         return 'blink';
-    if (blink >= .3)
+    // 转身后只能用该姿态自己的眼睑。读写时仍按原页、键位扫视。
+    if (blink >= .3 || dragLook !== 'None' && desk.motion === 'None')
         return 'half';
     return eyeSide < 0 ? 'left' : eyeSide > 0 ? 'right' : '';
+}
+
+// 只有起势、收臂的这几张睁眼姿和站姿近乎正面。以原画布上眼角的
+// 位移对齐，保留各帧的开合程度；侧脸、挣扎和脱力直接用原片。
+const tugEyes = [[0, 0], [0, 0], [-1, 0], [-2, 0, true]];
+const releaseEyes = [[-4, 2, true], [-2, 1, true], [-1, 1], [0, 0]];
+
+function dragEyes({clips, reactions}, id, reacting, {dragLook, blink}) {
+    if (dragLook === 'None')
+        return null;
+    const {Tug, Release, 'Fold:1:Shake': shake} = reactions.clips;
+    const eyes = reacting ? tugEyes[Tug.indexOf(id)] ?? releaseEyes[Release.indexOf(id) - 7]
+        : id === clips.Front[0] && blink < .8 && [0, 0];
+    if (!eyes)
+        return null;
+    const [dx, dy, half] = eyes;
+    // 若收臂时恰好消气，合眼不能被原片里睁眼的最后几拍打断。
+    if (blink >= .8)
+        return {source: Tug[4], shift: -3, dx, dy};
+    if (dragLook === 'Hollow') {
+        const narrow = half || blink >= .3;
+        return {source: narrow ? shake[76] : shake[36], shift: narrow ? -2 : 0, dx, dy};
+    }
+    // 普通姿态自带半闭眼。反应片只在快要完全睁眼时借用起势的半闭眼。
+    return reacting && !half ? {source: Tug[3], shift: -2, dx, dy} : null;
 }
 
 function headSample(clips, id, {gesture: {cue, amount}, blink}) {
@@ -70,7 +96,7 @@ function suspended(clips, {tick, effort, sway, trail}, elapsed = 0) {
     const f = Math.floor(tick / 2);
     const roll = -7 * Math.PI / 180 * sway.x;
     // 起势中松手就近退回。已经悬空则固定最后的手脚相位，边落边卸力，
-    // 到脱力正中姿才眨眼收回空瞳。松手当拍的图和肩角都与手中相同。
+    // 到脱力正中姿才眨眼收臂。松手当拍的图和肩角都与手中相同。
     if (f < clips.Tug.length)
         return [clips.Tug[f - elapsed], 0, roll * effort * (elapsed ? 1 - elapsed / f : 1)];
     if (elapsed >= 6)
@@ -207,11 +233,12 @@ export class Renderer {
         const local = this.atlas.reactions.clips;
         const portrait = reacting ? null : wave ? local.Wave[body.frame - 1]
             : headSample(local, id, frame.pose);
-        const face = reacting || portrait !== null && !wave ? '' : expression(frame.pose);
+        const strip = portrait === null ? dragEyes(this.atlas, id, reacting, frame.pose) : null;
+        const face = reacting || strip || portrait !== null && !wave ? '' : expression(frame.pose);
         // 读书与点头沿用当拍的指腹遮挡；只有撤手扶桌改用新手势的接触裁片。
         const patch = reacting && reacting.kind !== 'HandsOff' && gesture !== null
             ? this.atlas.poses[gesture].patch : pose.patch;
-        return {body, grip, reacting, id, correction, angle, index, pose, face, portrait, patch};
+        return {body, grip, reacting, id, correction, angle, index, pose, face, portrait, patch, strip};
     }
 
     async prepareAsync(frame) {
@@ -306,8 +333,9 @@ export class Renderer {
         const rootShift = standing && !angle ? 0 : x(tx, ty) - fx;
         const rootY = y(tx, ty) - tail.root.y;
         const tailY = Math.min(rootY, fy - 13 - tail.heart.y);
-        const bodyFrame = reacting ? null : this.atlas.frame(id, face, portrait);
-        const pixels = reacting ? this.atlas.reaction(id) : null;
+        const bodyFrame = selected.strip ? this.atlas.dragFrame(selected)
+            : reacting ? null : this.atlas.frame(id, face, portrait);
+        const pixels = bodyFrame ? null : this.atlas.reaction(id);
         return {
             index, face, portrait, angle, left, top, boxes, chair, spell, desk,
             remains: propExit && remains(this.atlas, propExit),

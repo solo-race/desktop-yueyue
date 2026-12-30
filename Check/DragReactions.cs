@@ -11,6 +11,7 @@ static partial class Checks
         foreach (float size in new[] { 60f, 180f })
         {
             DragEffort(size);
+            DragFeeling(size);
             DragPriority(size);
             LiftFromFold(size);
             CarryAtEdges(size);
@@ -18,6 +19,7 @@ static partial class Checks
         }
         RegrabDuringRelease();
         DragFromChair();
+        LongShake();
         foreach (int hz in new[] { 24, 30, 60 }) DragCadence(hz);
 
         // 抵住边界后，鼠标在工作区外继续移动不算摇晃，也不会给衣摆或松手凭空加速。
@@ -37,7 +39,84 @@ static partial class Checks
         edge.Send(Up, wall);
         edge.Expect(edge.State.Velocity == default && edge.State.Interactions.LastRelease == ReleaseKind.Place,
             "边界外的移动产生甩速");
-        Console.WriteLine("通过：轻提、挣扎、缓拖脱力与衣摆滞后，边界、松手收势、再晃、再抓及打扰中拖走");
+        Console.WriteLine("通过：轻提、挣扎、缓拖脱力与衣摆滞后，边界、松手收势、再晃、再抓、拖后情绪消退及打扰中拖走");
+    }
+
+    private static void DragFeeling(float size)
+    {
+        // 同一高度、同一放法。挣扎与脱力都可能带着不满；身体仍脱力时也可能已经消气。
+        foreach (var (hold, look) in new[] { (24, DragLook.Hollow), (60, DragLook.Hollow),
+            (5 * Simulation.Hz, DragLook.Sullen), (13 * Simulation.Hz, DragLook.None) })
+        {
+            var t = new Trial(size: size);
+            t.Send(Down, t.Hand);
+            t.Send(Move, t.Hand - Vector2.UnitY * (.8f * size));
+            t.Steps(hold);
+            var before = t.State;
+            t.Expect(before.Pose.Reaction.Kind == (hold == 24 ? Struggle : Limp) && before.Pose.DragLook == look,
+                "握持反应与实际不满未分开");
+            t.Send(Up, t.Hand);
+            t.Expect(t.State is { Activity: Falling, Interactions.LastRelease: ReleaseKind.Place } &&
+                t.State.Displeasure == before.Displeasure, "放手改变了心情或产生了甩速");
+            bool landed = false;
+            t.Steps(45, f =>
+            {
+                landed |= f.Activity == Landing;
+                t.Expect(f.Pose.Reaction == default && f.Pose.DragLook == look &&
+                    (f.Pose.Expression == Expression.Grumpy) == (look != DragLook.None),
+                    "下落、落地或站稳重置了心情，或把脱力当成了心情");
+            });
+            t.Expect(landed && t.State is { Activity: Idle, Grounded: true, Pose.GripExit: null },
+                "情绪阻碍了站稳或延长了收势");
+
+            // 再轻拿轻放两次；只有经过的模拟时间能减轻不满，不能清空或刷新它。
+            for (int i = 0; i < 2; i++)
+            {
+                t.Send(Down, t.Hand);
+                t.Ramp(t.Hand, t.Hand - Vector2.UnitY * (.24f * size), 12);
+                t.Expect(t.State.Pose.Reaction == default && t.State.Pose.DragLook == look, "再抓重置情绪或继承挣扎");
+                t.Send(Up, t.Hand);
+                t.Until(f => f.Activity == Idle, 45, "轻放后未站稳");
+                float expected = MathF.Max(0, before.Displeasure - (t.State.Step - hold) / (12f * Simulation.Hz));
+                t.Expect(MathF.Abs(t.State.Displeasure - expected) < .00001f && t.State.Pose.DragLook == look &&
+                    t.State.Interactions is { Roughs: 1, Taps: 0, LastRelease: ReleaseKind.Place },
+                    "轻拿轻放改变了不满程度或误记了互动");
+            }
+            if (look != DragLook.Hollow) continue;
+            // 松手后的指针还在上方。注意它，但不要让抬头的普通眼神盖掉不满。
+            t.Send(Move, t.Hand - Vector2.UnitY * (.5f * size));
+            t.Steps(42, f => t.Expect(f.Pose.Gesture == default, "拖后还没消气就抬头示好"));
+            t.Expect(t.State.Pose is { Social.Kind: SocialKind.Watch, Eyes.Y: < 0 }, "不满阻断了对指针的注意");
+            t.Until(f => f.Pose.DragLook == DragLook.Sullen, 2 * Simulation.Hz, "空瞳没有逐渐转为不悦");
+            t.Expect(t.State is { Displeasure: > 0, Pose.Expression: Expression.Grumpy }, "撤掉空瞳时提前消气");
+            t.Until(f => f.Displeasure == 0, 12 * Simulation.Hz, "不满未自然消退");
+            t.Expect(t.State.Pose is { DragLook: DragLook.None, Expression: not Expression.Grumpy }, "恢复后还有残留");
+        }
+    }
+
+    private static void LongShake()
+    {
+        var t = new Trial(localTime: new(11, 0));
+        var hand = t.Hand;
+        t.Send(Down, hand);
+        // 缓推后同拍快速往返，甩速抵消，但实际快移量未消。持续超过一次不满的完整消退时间。
+        for (int i = 0; i < 28; i++)
+        {
+            if (i != 0) t.Steps(30);
+            var memory = t.Sim.Memory;
+            t.Send(Move, hand + Vector2.UnitX * (.1f * t.Sim.Size));
+            t.Send(Move, hand + Vector2.UnitX * t.Sim.Size);
+            t.Send(Move, hand);
+            t.Expect(t.State is { Displeasure: 1, Interactions.Roughs: 1 } &&
+                (i == 0 || t.Sim.Memory == memory), "反复猛晃没有刷新情绪或重复扣了信任");
+        }
+        t.Steps(2);
+        var before = t.State;
+        t.Send(Up, hand);
+        t.Expect(t.State is { Activity: Idle, Interactions.LastRelease: ReleaseKind.Place, Pose.DragLook: DragLook.Hollow }
+            && t.State.Displeasure == before.Displeasure, "原地放回时快移余量又加罚或不经落地便丢失了空瞳");
+        t.Sim.SyncClock(new(11, 1), TimeSpan.FromMinutes(1));
+        t.Expect(t.State is { Displeasure: 0, Pose.DragLook: DragLook.None }, "长间隔回来后短期情绪残留");
     }
 
     private static void LiftFromFold(float size)
@@ -65,7 +144,8 @@ static partial class Checks
                     "抓走抱胸时丢了末姿、重播警告或贴边跳位");
                 t.Steps(1);
             }
-            t.Expect(t.State.Pose.GripExit == null && t.State.Interactions.Roughs == 0, "松臂超时或轻提误判猛拽");
+            t.Expect(t.State.Pose is { GripExit: null, DragLook: DragLook.None } && t.State.Interactions.Roughs == 0,
+                "松臂超时或把连点后的轻提当成猛拽");
         }
     }
 
@@ -95,8 +175,8 @@ static partial class Checks
         var slide = new Trial(size: size);
         slide.Send(Down, slide.Hand);
         slide.Send(Up, slide.Hand + Vector2.UnitX * size);
-        slide.Expect(slide.State is { Activity: Sliding, Pose.GripExit: null, Interactions.Roughs: 1 },
-            "未显示过挣扎却播放收势");
+        slide.Expect(slide.State is { Activity: Sliding, Pose.GripExit: null, Interactions.Roughs: 1,
+            Pose.DragLook: DragLook.Sullen, Pose.Expression: Expression.Grumpy }, "只在松手时甩出应不悦，但不补播挣扎或空瞳");
         slide.Until(f => f.Activity == Idle, 60, "甩出后未站稳");
         slide.Send(Down, slide.Hand);
         slide.Send(Move, slide.Hand - Vector2.UnitX * size);
@@ -325,21 +405,23 @@ static partial class Checks
         }
         t.Steps(12 * Simulation.Hz);
         still = t.State.Pose.Reaction;
-        t.Expect(t.State is { Displeasure: 0, Pose.Expression: Expression.Grumpy } && still.Kind == Limp,
+        t.Expect(t.State is { Displeasure: 0, Pose.Expression: Expression.Grumpy, Pose.DragLook: DragLook.None } && still.Kind == Limp,
             "长按中不满值消退后脱力表情变回平静");
         t.Ramp(t.Hand, right, 4);
         t.Steps(25);
-        t.Expect(t.State is { Displeasure: 0, Pose.Expression: Expression.Grumpy,
+        t.Expect(t.State is { Displeasure: > .9f, Pose.Expression: Expression.Grumpy, Pose.DragLook: DragLook.Hollow,
             Pose.Reaction: { Kind: Struggle, Effort: 1 } } &&
             t.State.Pose.Reaction.Tick == still.Tick + 29 && t.State.Interactions.Roughs == 1,
-            "同一手再晃没有恢复挣扎，重置时钟或重复处罚");
+            "同一手再晃没有重新惹恼月月、恢复挣扎，或重置时钟、重复处罚");
+        float upset = t.State.Displeasure;
         t.Send(Cancel);
         t.Expect(t.State.Activity == Falling && t.State.Pose.Reaction == default &&
-            t.State.Pose.Expression == Expression.Calm && t.State.Velocity == default, "取消后仍在挣扎或带甩速");
+            t.State.Pose.Expression == Expression.Grumpy && t.State.Displeasure == upset &&
+            t.State.Velocity == default, "取消后仍在挣扎、带甩速或改变了情绪");
         t.Send(Down, t.Hand);
         t.Steps(16);
-        t.Expect(t.State.Activity == Held && t.State.Pose.Reaction == default,
-            "落地前再抓继承了上次的挣扎或脱力");
+        t.Expect(t.State.Activity == Held && t.State.Pose.Reaction == default && t.State.Pose.DragLook == DragLook.Hollow,
+            "落地前再抓继承了上次的挣扎、脱力或忘了刚才的猛晃");
         t.Send(Up, t.Hand);
         t.Until(f => f.Activity == Idle && f.Grounded, 90, "再抓放手后未落稳");
         t.Expect(t.State.Interactions == new Interactions(2, 2, 0, 1, ReleaseKind.Place),

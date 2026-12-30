@@ -118,7 +118,12 @@ static partial class Checks
             t.Expect(t.State.Activity == Falling && t.State.Velocity == default &&
                 t.State.Interactions is { LastRelease: ReleaseKind.Place, Taps: 1, Roughs: 0 }, "缓放不应带甩速或算轻点");
             int cushion = 0;
-            t.Steps(55, f => { if (f.Activity == Landing) cushion++; });
+            t.Steps(55, f =>
+            {
+                if (f.Activity == Landing) cushion++;
+                t.Expect(f is { Displeasure: 0, Pose.DragLook: DragLook.None, Pose.Expression: not Expression.Grumpy },
+                    "缓放、落地或站稳时凭空产生不满");
+            });
             t.Expect(t.State.Grounded && (height < .05f ? cushion == 0 : cushion > 1),
                 $"提起 {height} 倍身高，缓冲 {cushion} 步");
         }

@@ -211,6 +211,22 @@ function pickup(track, at, key) {
     check(new Set(route).size > length / 2, `拎起后姿态僵住：${key}`);
 }
 
+// 比较装配后的眼区，而不是表情枚举。空瞳、半睁和普通红瞳在这里能明确分开。
+function iris(image) {
+    const [x, y] = (poses[image.index] ?? reactions.poses[image.index - poses.length]).crop;
+    const pixels = rgbaBytes(image.pixels);
+    let red = 0, white = 0;
+    for (let j = 115; j < 154; j++) {
+        for (let i = 160; i < 266; i++) {
+            const k = 4 * ((j - y) * image.width + i - x);
+            red += Math.max(0, pixels[k] - pixels[k + 1] - 100);
+            if (Math.min(pixels[k], pixels[k + 1], pixels[k + 2]) > 236)
+                white++;
+        }
+    }
+    return {red, white};
+}
+
 // 用同一个模拟时刻的 Up 前后两帧比对，不能用「上一拍」代替最后的手脚相位。
 // 先检查下落，再倒序取回手势；半空接住也不冻结眼睑或重播起势。
 function release(track, at) {
@@ -232,16 +248,7 @@ function release(track, at) {
         `松手相位或物理支撑错拍：${f.step}`);
         if (t >= 6) {
             check(id === reactions.clips.Release[t - 6] && !image.angle, `收手、眨眼错拍：${f.step}`);
-            // 空瞳在闭合时撤去，不能在脸转过来之前闪回普通虹膜。
-            const [x, y] = p.crop, pixels = rgbaBytes(image.pixels);
-            let iris = 0;
-            for (let j = 115; j < 154; j++) {
-                for (let i = 160; i < 266; i++) {
-                    const k = 4 * ((j - y) * image.width + i - x);
-                    iris += Math.max(0, pixels[k] - pixels[k + 1] - 100);
-                }
-            }
-            check(t < 13 ? iris < 30 : iris > 100, `空瞳交接闪动：${f.step}`);
+            check(f.pose.dragLook === 'Hollow' && iris(image).red < 30, `收手或半空接住时空瞳闪回：${f.step}`);
         } else {
             const level = Math.round((6 - t) * q.effort);
             check((level ? id === reactions.clips[`Struggle:${level}`][(q.tick >> 1) % 98]
@@ -253,6 +260,64 @@ function release(track, at) {
         seen.add(id);
     }
 }
+
+// 从同一高度、同一个脱力姿放手。再轻提一次，鼠标留在放手处；
+// 区别只能来自之前那一拽已经过去多久。另一路从头到尾只有轻提。
+function afterDrag(hold) {
+    const x = deskArea.x + deskArea.width / 2, y = deskArea.y + deskArea.height - 166;
+    const down = [0, 'Down', x, y];
+    const ticks = [down];
+    const start = hold ? hold + 45 : 0;
+    if (hold)
+        ticks.push([0, 'Move', x, y - 200], ...intervals(0, hold, 15), [0, 'Up', x, y - 200],
+            ...intervals(hold, start, 1), down);
+    const cursor = {x, y: y - 90};
+    ticks.push(...intervals(start, start + 18, 1).map(([us], i) => [us, 'Move', x, y - 5 * (i + 1)]),
+        [0, 'Up', x, cursor.y], ...intervals(start + 18, start + 126, 1)
+            .map(([us]) => [us, null, null, null, {protectedAreas: [], cursor}]));
+    const frames = replay(root, deskArea, ticks, false);
+    const at = hold ? frames.findIndex(f => f.activity === 'Falling') : 0;
+    if (hold)
+        check(frames[at - 1].pose.reaction.kind === 'Limp' && frames[at].pose.gripExit.elapsed === 0,
+            '没有从脱力放手');
+    return frames.slice(at);
+}
+
+for (const [hold, look] of [[60, 'Hollow'], [300, 'Sullen'], [780, 'None'], [0, 'None']]) {
+    const frames = afterDrag(hold);
+    const turn = look === 'Hollow' ? frames.findIndex(f => f.pose.dragLook === 'Sullen') : frames.length;
+    const changes = [];
+    for (const f of frames.slice(0, turn)) {
+        if (changes.at(-1) !== f.activity)
+            changes.push(f.activity);
+        const image = await renderer.prepareAsync(f);
+        check(f.pose.dragLook === look && f.interactions.roughs === (hold ? 1 : 0) &&
+            f.pose.reaction.kind === 'None', `轻拿轻放后情绪或动作串拍：${hold} / ${f.step}`);
+        // 收臂最后两拍已接近睁眼，不能在回到正面身体前闪一下普通虹膜。
+        if (f.pose.gripExit?.elapsed < 15 || (f.pose.blink >= .3 && look !== 'Hollow'))
+            continue;
+        const {red, white} = iris(image);
+        check(look === 'Hollow' ? red < 30 && (white < 30) === (f.pose.blink >= .8)
+            : look === 'Sullen' ? red > 1000 && red < 2000 : red > 2500,
+        `放手、再抓或注视时眼神不符：${hold} / ${f.step} / ${red}`);
+    }
+    if (look === 'Hollow') {
+        check(turn > 0 && frames[turn - 1].pose.blink >= .8, '空瞳褪去前没有合眼');
+        const {red: half} = iris(await renderer.prepareAsync(frames[turn]));
+        check(half > 1000 && half < 2000, '空瞳没有过渡到不满');
+    }
+    check(changes.join() === (hold ? 'Falling,Landing,Idle,' : '') + 'Held,Falling,Landing,Idle' &&
+        frames.some(f => f.pose.social.kind === 'Watch'), `抓放或注视未完成：${hold}`);
+    print(`drag look: ${hold} ticks held, ${look} through ${changes.join(' → ')}`);
+}
+
+// 不满正好在收臂末尾减轻。不能刚把眼睛睁大一拍就直接变成红瞳。
+const overlap = afterDrag(200);
+const easing = overlap.findIndex(f => f.pose.dragLook === 'Sullen');
+const shut = overlap[easing - 1];
+check(shut.pose.gripExit?.elapsed >= 13 && shut.pose.blink >= .8 &&
+    iris(await renderer.prepareAsync(shut)).white < 30 &&
+    iris(await renderer.prepareAsync(overlap[easing])).red > 1000, '收臂覆盖了空瞳消退时的合眼');
 
 const paths = {
     smile: ['Smile', 96], nod: ['Nod', 84],
@@ -424,6 +489,7 @@ for (const ticks of [14, 26]) {
             q.kind === 'Struggle' && q.tick === 0 &&
             (i === duration ? f.pose.gripExit === null : f.pose.gripExit?.elapsed === i) &&
             id === expected, `第二次拎起覆盖松手或起势重播：${ticks} / ${i}`);
+        check(f.pose.dragLook === 'Hollow' && iris(shot).red < 30, `再次猛拎时闪回红瞳：${ticks} / ${i}`);
         attachment(f, shot, reactions.poses[id]);
         picks(f, shot);
         seen.add(id);

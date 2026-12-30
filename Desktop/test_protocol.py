@@ -261,6 +261,10 @@ class Protocol(unittest.TestCase):
         self.assertGreater(cue[12]["effort"], cue[14]["effort"])
         self.assertEqual((cue[15]["kind"], cue[15]["effort"]), ("Limp", 0))
         self.assertIsNone(frames[15]["pose"]["gripExit"])
+        # 追点也能满不悦，但不是拖拽。之后的空瞳独立于脱力、取消与收势。
+        self.assertEqual([f["pose"]["dragLook"] for f in frames],
+                         ["None"] * 9 + ["Sullen"] * 3 + ["Hollow"] * 7)
+        self.assertEqual(frames[15]["displeasure"], frames[16]["displeasure"])
         for i, elapsed in ((16, 0), (17, 15)):
             self.assertEqual((frames[i]["activity"], cue[i]), ("Falling", cue[0]))
             self.assertEqual(frames[i]["pose"]["gripExit"],

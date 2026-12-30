@@ -38,6 +38,8 @@ public enum ReleaseKind { None, Tap, Place, Toss, Cancel }
 public readonly record struct Interactions(int Grabs, int Releases, int Taps, int Roughs, ReleaseKind LastRelease);
 
 public enum Expression { Calm, Surprised, Grumpy, Happy, Proud, Drowsy }
+// 粗暴互动留下的眼神，不是本次抓取的挣扎、脱力或收势。
+public enum DragLook { None, Sullen, Hollow }
 public enum Contact { None, Left, Right, Both }
 
 // 只修饰当下的身体，不是另一个自主计划。Tick 是反应自己的 60 Hz 拍；
@@ -92,7 +94,7 @@ public readonly record struct Tail(
 
 // 眼神和头部朝向是屏幕空间偏移（各轴 -1..1），EyeSide 是稳定后的左、中、右（-1、0、1）。
 // Blink 是闭合量，Sit 是屈身量（0..1）。
-public readonly record struct Pose(Expression Expression, bool Attentive, Vector2 Eyes, int EyeSide,
+public readonly record struct Pose(Expression Expression, DragLook DragLook, bool Attentive, Vector2 Eyes, int EyeSide,
     Vector2 Head, float Blink, Tail Tail, Travel Travel, float Sit, Rest Rest, Unfold Unfold,
     Desk Desk, DeskExit? DeskExit, Reaction Reaction, GripExit? GripExit, PropExit? PropExit,
     Social Social, HeadGesture Gesture);

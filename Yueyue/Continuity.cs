@@ -122,6 +122,7 @@ public sealed partial class Simulation
         if (gap >= TimeSpan.FromSeconds(12))
         {
             displeasure = 0;
+            dragLook = DragLook.None;
             nextGentleTap = quietUntil = 0;
             if (!Warning) CancelReaction();
             eyes = head = default;

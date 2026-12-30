@@ -63,6 +63,13 @@ function inside(rect, [left, top, width, height]) {
         left <= x && top <= y && x + w <= left + width && y + h <= top + height;
 }
 
+function eyeRect(crop, dx, dy) {
+    const rect = [179 + dx, 120 + dy, 74, 23];
+    if (!inside(rect, crop))
+        throw new Error('正面眼区超出动作裁幅');
+    return [rect[0] - crop[0], rect[1] - crop[1], rect[2], rect[3]];
+}
+
 export function union([x, y, w, h], [u, v, width, height]) {
     const l = Math.min(x, u), t = Math.min(y, v);
     return [l, t, Math.max(x + w, u + width) - l, Math.max(y + h, v + height) - t];
@@ -285,6 +292,7 @@ export class Atlas {
         this.clips = clips;
         this.poses = poses;
         this.reactions = new Reactions(directory, reactions, !!blocks, this);
+        this._strips = new Map();
         if (blocks) {
             // 两个图集各自分块。侧头时别让头片挤掉刚解过的步态块和下一步预读。
             let n = 0;
@@ -297,7 +305,14 @@ export class Atlas {
     }
 
     // 一拍仍只交付一张图。冷跳转同时读本步的身体和头片，缺任一块都不换图。
-    async ready({pose, reacting, portrait}) {
+    async ready({pose, reacting, portrait, strip}) {
+        // 反应图集只驻留一块。先留出眼神的小裁片，再读当拍的身体，
+        // 这样从任意一拍开始都不会在装配时同步读盘。
+        if (strip && !this._strips.has(strip.source)) {
+            if (!await this.reactions.blocks.load(this.reactions.poses[strip.source]))
+                return false;
+            this._eyeStrip(strip);
+        }
         if (reacting)
             return this.reactions.blocks.load(pose);
         const base = this.blocks.load(pose);
@@ -305,6 +320,23 @@ export class Atlas {
             return base;
         const [body, patch] = await Promise.all([base, this.reactions.blocks.load(this.reactions.poses[portrait])]);
         return body && patch;
+    }
+
+    _eyeStrip({source, shift}) {
+        if (!this._strips.has(source)) {
+            const {crop} = this.reactions.poses[source];
+            const tile = new Surface(this.reactions.image(source), crop[2], eyeRect(crop, shift, 0));
+            this._strips.set(source, tile.region);
+        }
+        return this._strips.get(source);
+    }
+
+    dragFrame({id, reacting, pose, strip}) {
+        const patch = this._eyeStrip(strip);
+        const base = reacting ? this.reaction(id) : this.frame(id, '').base;
+        if (this._drag?.base !== base || this._drag.patch !== patch)
+            this._drag = new Surface(base, pose.crop[2], eyeRect(pose.crop, strip.dx, strip.dy), patch);
+        return this._drag;
     }
 
     frame(index, face, portrait = null) {
