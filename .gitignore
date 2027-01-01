@@ -1,10 +1,18 @@
+# .NET build outputs and Visual Studio cache
 bin/
 obj/
+/.vs/
+
+# Python bytecode
 __pycache__/
 *.pyc
+
+# Local art inputs and outputs
 /local/
 *.blend
 *.blend[0-9]*
+
+# Local configuration
 .env
 .env.local
 *.env
