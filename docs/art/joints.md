@@ -26,3 +26,25 @@ Yueyue-arm-J2-2.blend，检查保护区、骨长、驱动及 A、13.3/90/117°�
 `J2 | arm window`、`J2 | below frame`、`J2 | near arm only` 和肘部隔离），
 在大纲视图恢复所需头、发等对象的视口、眼睛及渲染可见性，重新框选全身。
 不要应用修改器或回存基准；局部材质覆盖也不是最终外观。
+
+## S3：替代 J2-2 的旧肩部方案
+
+```sh
+python3 art/blender/build.py shoulder-s3 --input vesper-4d="$PROFILE_4D" \
+  --input arm-j2-review="$J2_REVIEW" --out local/output/new-s3
+```
+
+4D 提供保护区和骨长基准。第二项必须是获准的本地 J2-2 审图件，SHA-256
+`02a1d1dcd5c9cb3769b55380e789cb3e7ff7e5186c2836b8ffa8dd84503b90f5`。
+新建 J2 即使姿态相同也不能替代该固定输入。缺件时停止，不改 catalog 哈希。
+
+`joints/s3.py` 调整双肩肩带节律、局部加线和修形、旋转分配与前伸联动，
+保留 J2-2 肘部，不改头、躯干和下身。输出 Yueyue-shoulder-S3.blend 与
+build.json。按上节解除预览遮罩后，原网格与求值网格均为 23,796 点。
+5.3.1 重载 19 姿最大差 0 mm，含 A、117°、前伸、屈肘和交叉抱胸；
+build.json 的 evaluated_mm_hashes 与历史 S3 审图记录逐姿一致
+（审图件 SHA-256 `31e73a34e85f7367181f3769569fc0f3843fcdbe55ff9843f419989ffad297be`）。
+历史记录仅用于本地复核，不是构建输入。
+
+初审认为肩根斜沟减轻。此候选不代表全身比例验收，躯干侧厚另行评估；
+不切换运行时模型、图集或动作。
