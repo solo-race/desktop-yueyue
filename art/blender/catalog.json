@@ -52,6 +52,7 @@
     "vesper.reaction_face:verify": {"inputs": ["vesper-4d"], "outputs": []},
     "vesper.retake:build": {"inputs": ["vesper-yueyue", "vesper-chair"], "outputs": ["Sit.blend"]},
     "vesper.retake:verify": {"inputs": ["vesper-yueyue", "vesper-rest"], "outputs": ["sit.json"]},
+    "joints.build:build": {"inputs": ["vesper-4d"], "outputs": ["Yueyue-arm-J2-2.blend"]},
     "reed:build": {"inputs": ["cove", "inventory"], "outputs": ["Crescent-Arc-Reed-Shoulder.blend", "shoulder_before.json"]},
     "reed:verify": {"inputs": ["cove", "inventory"], "outputs": ["check.json"]}
   },
@@ -74,6 +75,7 @@
     "vesper-reactions": ["vesper.reaction_face:build", "vesper.reaction_face:verify"],
     "vesper-sit": ["vesper.retake:build", "vesper.retake:verify"],
     "vesper": ["reed:build", "reed:verify", "lune.recipe:build", "vesper.props:build", "vesper.fitting:build", "vesper.motion:build", "vesper.review:build"],
+    "arm-j2": ["joints.build:build"],
     "reed-shoulder": ["reed:build", "reed:verify"]
   }
 }
